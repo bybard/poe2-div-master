@@ -57,6 +57,10 @@ h2 {
   align-items: center;
 }
 
+.results-head h2 {
+  margin-right: auto;
+}
+
 .league {
   display: flex;
   flex-direction: column;
@@ -170,23 +174,51 @@ kbd {
 .compare-table td,
 .compare-table th {
   vertical-align: top;
-  padding-right: 8px;
+  padding: 4px 8px 4px 6px;
+}
+
+.compare-table tbody tr.compare-close {
+  background: rgba(108, 182, 255, 0.12);
+}
+
+.compare-table tbody tr.compare-stronger {
+  background: rgba(125, 206, 125, 0.12);
+}
+
+.compare-table tbody tr.compare-much_stronger {
+  background: rgba(61, 255, 106, 0.16);
+}
+
+.compare-table tbody tr.compare-weaker {
+  background: rgba(230, 211, 90, 0.12);
+}
+
+.compare-table tbody tr.compare-much_weaker {
+  background: rgba(255, 90, 90, 0.12);
 }
 
 .verdict {
   font-size: 12px;
 }
 
-.verdict-better {
-  color: #8fdf8f;
+.verdict-close {
+  color: #6cb6ff;
 }
 
-.verdict-worse {
-  color: #e0a15a;
+.verdict-stronger {
+  color: #7dce7d;
 }
 
-.verdict-equal {
-  color: var(--text);
+.verdict-much_stronger {
+  color: #3dff6a;
+}
+
+.verdict-weaker {
+  color: #e6d35a;
+}
+
+.verdict-much_weaker {
+  color: #ff5a5a;
 }
 
 .verdict-mixed,
@@ -276,6 +308,18 @@ kbd {
 .open-listing {
   padding: 2px 6px;
   font-size: 12px;
+}
+
+.currency {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.currency-icon {
+  width: 18px;
+  height: 18px;
+  object-fit: contain;
 }
 
 table {
