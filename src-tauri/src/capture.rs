@@ -14,15 +14,27 @@ pub fn capture_hovered_item() -> Result<String, String> {
     read_clipboard_once()
 }
 
+#[cfg(windows)]
+fn wait_for_alt_release() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_MENU};
+    for _ in 0..75 {
+        let alt_down = unsafe { GetAsyncKeyState(VK_MENU.0 as i32) < 0 };
+        if !alt_down {
+            return;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
 fn send_copy_once() -> Result<(), String> {
     #[cfg(windows)]
     {
         use enigo::{Direction, Enigo, Key, Keyboard, Settings};
+        // Wait until Alt is up so Ctrl+C is not sent as Ctrl+Alt+C.
+        // Do not inject Alt/E releases: that can hide the real key-up from the hotkey hook.
+        wait_for_alt_release();
         let mut enigo = Enigo::new(&Settings::default())
             .map_err(|e| format!("Could not send Ctrl+C: {e}"))?;
-        // The hotkey is Alt+E, so release those keys before the single copy chord.
-        let _ = enigo.key(Key::Alt, Direction::Release);
-        let _ = enigo.key(Key::Unicode('e'), Direction::Release);
         thread::sleep(Duration::from_millis(30));
         enigo
             .key(Key::Control, Direction::Press)
