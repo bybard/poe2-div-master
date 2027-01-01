@@ -22,6 +22,23 @@ pub struct RateLimitWait {
     pub message: String,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct BudgetWindow {
+    pub hits: u32,
+    pub limit: u32,
+    pub period: u64,
+    pub remaining: u32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SearchBudget {
+    pub known: bool,
+    pub windows: Vec<BudgetWindow>,
+    pub close_to_timeout: bool,
+    pub wait_seconds: Option<u64>,
+    pub summary: String,
+}
+
 #[derive(Debug, Default)]
 pub struct RateLimiter {
     windows: Vec<LimitWindow>,
@@ -130,6 +147,65 @@ impl RateLimiter {
         }
         if wait > 0 {
             self.blocked_until = Some(Instant::now() + Duration::from_secs(wait));
+        }
+    }
+
+    pub fn snapshot(&self) -> SearchBudget {
+        let wait = self.wait_needed();
+        if self.windows.is_empty() {
+            return SearchBudget {
+                known: false,
+                windows: Vec::new(),
+                close_to_timeout: wait.is_some(),
+                wait_seconds: wait.as_ref().map(|w| w.wait_seconds),
+                summary: "Search budget is unknown until the first search.".into(),
+            };
+        }
+
+        let windows: Vec<BudgetWindow> = self
+            .windows
+            .iter()
+            .map(|window| {
+                let state_hits = self
+                    .last_state
+                    .iter()
+                    .find(|s| s.period == window.period)
+                    .map(|s| s.hits)
+                    .unwrap_or(0);
+                let hits = state_hits.max(self.hits_in_period(window.period));
+                BudgetWindow {
+                    hits,
+                    limit: window.hits,
+                    period: window.period,
+                    remaining: window.hits.saturating_sub(hits),
+                }
+            })
+            .collect();
+
+        let close_to_timeout = wait.is_some()
+            || windows.iter().any(|window| window.remaining <= 1);
+        let parts: Vec<String> = windows
+            .iter()
+            .map(|window| {
+                format!(
+                    "{} left of {} in {}s",
+                    window.remaining, window.limit, window.period
+                )
+            })
+            .collect();
+        let mut summary = format!("Search budget: {}.", parts.join("; "));
+        if let Some(wait) = &wait {
+            summary.push_str(&format!(" Timeout active: wait {}s.", wait.wait_seconds));
+        } else if close_to_timeout {
+            summary.push_str(" Timeout is close.");
+        }
+
+        SearchBudget {
+            known: true,
+            windows,
+            close_to_timeout,
+            wait_seconds: wait.map(|w| w.wait_seconds),
+            summary,
         }
     }
 
@@ -259,5 +335,20 @@ mod tests {
         limiter.observe_headers(&headers, 429);
         let wait = limiter.wait_needed().expect("429 must wait");
         assert!(wait.wait_seconds >= 59);
+    }
+
+    #[test]
+    fn snapshot_reports_remaining_and_close_timeout() {
+        let mut limiter = RateLimiter::default();
+        let mut headers = HashMap::new();
+        headers.insert("x-rate-limit-rules".into(), "Ip".into());
+        headers.insert("x-rate-limit-ip".into(), "5:10:60,15:60:300".into());
+        headers.insert("x-rate-limit-ip-state".into(), "4:10:0,4:60:0".into());
+        limiter.observe_headers(&headers, 200);
+        let budget = limiter.snapshot();
+        assert!(budget.known);
+        assert_eq!(budget.windows[0].remaining, 1);
+        assert!(budget.close_to_timeout);
+        assert!(budget.summary.contains("Timeout is close"));
     }
 }

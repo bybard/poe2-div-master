@@ -1,5 +1,5 @@
 use crate::parser::{default_min, default_selected, ParsedItem, Rarity};
-use crate::rate_limit::{headers_to_map, RateLimitWait, RateLimiter};
+use crate::rate_limit::{headers_to_map, RateLimitWait, RateLimiter, SearchBudget};
 use crate::stats::{base_types, ItemCatalog, StatCatalog, StatIndex};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -57,12 +57,20 @@ pub struct SearchRequest {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct ListingStat {
+    pub kind: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct ListingView {
     pub amount: Option<f64>,
     pub currency: Option<String>,
     pub currency_label: String,
     pub seller: String,
     pub item_name: String,
+    pub item_level: Option<u32>,
+    pub stats: Vec<ListingStat>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -72,6 +80,9 @@ pub struct SearchResult {
     pub trade_url: String,
     pub cached: bool,
     pub query: Value,
+    pub filter_count: usize,
+    pub filters_tight: bool,
+    pub match_note: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -181,6 +192,10 @@ impl TradeClient {
         self.search_limit.lock().unwrap().wait_needed()
     }
 
+    pub fn search_budget(&self) -> SearchBudget {
+        self.search_limit.lock().unwrap().snapshot()
+    }
+
     pub async fn search(&self, request: SearchRequest) -> Result<SearchResult, TradeError> {
         if !LEAGUES.iter().any(|league| *league == request.league) {
             return Err(TradeError::Message {
@@ -192,6 +207,8 @@ impl TradeClient {
         if let Some(cached) = self.cache_get(&cache_key) {
             return Ok(cached);
         }
+        let filter_count = request.selected.len();
+        let filters_tight = filter_count >= 3;
 
         if let Some(wait) = self.search_limit.lock().unwrap().wait_needed() {
             return Err(wait.into());
@@ -267,12 +284,16 @@ impl TradeClient {
         let trade_url = format!(
             "{TRADE_HOST}/trade/search/poe2/{encoded_league}/{search_id}"
         );
+        let total = payload.total.unwrap_or(listings.len() as u64);
         let result = SearchResult {
-            total: payload.total.unwrap_or(listings.len() as u64),
+            total,
             listings,
             trade_url,
             cached: false,
             query,
+            filter_count,
+            filters_tight,
+            match_note: match_note(total, filter_count, filters_tight),
         };
         self.cache_put(cache_key, result.clone());
         Ok(result)
@@ -362,6 +383,12 @@ impl TradeClient {
                                 format!("{name} {type_line}")
                             }
                         })
+                        .unwrap_or_default(),
+                    item_level: entry.item.as_ref().and_then(|item| item.ilvl),
+                    stats: entry
+                        .item
+                        .as_ref()
+                        .map(listing_stats)
                         .unwrap_or_default(),
                 }
             })
@@ -463,6 +490,53 @@ fn rarity_label(rarity: Rarity) -> &'static str {
     }
 }
 
+pub fn match_note(total: u64, filter_count: usize, filters_tight: bool) -> String {
+    if total == 0 {
+        return format!(
+            "No listings matched. This search used {filter_count} stat filter{}. A tight search can hide cheaper similar items.",
+            if filter_count == 1 { "" } else { "s" }
+        );
+    }
+    if total == 1 {
+        let tightness = if filters_tight {
+            "The filters were tight"
+        } else {
+            "The filters may still be narrower than the market"
+        };
+        return format!(
+            "Only 1 listing matched. That price is one seller's ask, not a typical value. {tightness}: {filter_count} stat filter{} used. Untick a less important mod and search again to see more listings. No typical price is shown from a single listing.",
+            if filter_count == 1 { "" } else { "s" }
+        );
+    }
+    format!(
+        "{total} listings matched. Showing the cheapest ones. This search used {filter_count} stat filter{}.",
+        if filter_count == 1 { "" } else { "s" }
+    )
+}
+
+fn listing_stats(item: &FetchItem) -> Vec<ListingStat> {
+    let mut stats = Vec::new();
+    push_stats(&mut stats, "implicit", item.implicit_mods.as_deref());
+    push_stats(&mut stats, "enchant", item.enchant_mods.as_deref());
+    push_stats(&mut stats, "rune", item.rune_mods.as_deref());
+    push_stats(&mut stats, "explicit", item.explicit_mods.as_deref());
+    push_stats(&mut stats, "fractured", item.fractured_mods.as_deref());
+    push_stats(&mut stats, "crafted", item.crafted_mods.as_deref());
+    push_stats(&mut stats, "desecrated", item.desecrated_mods.as_deref());
+    stats
+}
+
+fn push_stats(stats: &mut Vec<ListingStat>, kind: &str, lines: Option<&[String]>) {
+    if let Some(lines) = lines {
+        for text in lines {
+            stats.push(ListingStat {
+                kind: kind.to_string(),
+                text: text.clone(),
+            });
+        }
+    }
+}
+
 fn currency_label(code: Option<&str>) -> String {
     match code.unwrap_or("") {
         "aug" => "Orb of Augmentation".into(),
@@ -528,6 +602,21 @@ struct FetchItem {
     name: Option<String>,
     #[serde(rename = "typeLine")]
     type_line: Option<String>,
+    ilvl: Option<u32>,
+    #[serde(rename = "implicitMods")]
+    implicit_mods: Option<Vec<String>>,
+    #[serde(rename = "explicitMods")]
+    explicit_mods: Option<Vec<String>>,
+    #[serde(rename = "enchantMods")]
+    enchant_mods: Option<Vec<String>>,
+    #[serde(rename = "runeMods")]
+    rune_mods: Option<Vec<String>>,
+    #[serde(rename = "fracturedMods")]
+    fractured_mods: Option<Vec<String>>,
+    #[serde(rename = "craftedMods")]
+    crafted_mods: Option<Vec<String>>,
+    #[serde(rename = "desecratedMods")]
+    desecrated_mods: Option<Vec<String>>,
 }
 
 #[cfg(test)]
@@ -606,6 +695,15 @@ mod tests {
             "explicit.stat_3299347043"
         );
         assert_eq!(query["query"]["stats"][0]["filters"][0]["value"]["min"], 14.0);
+    }
+
+    #[test]
+    fn single_listing_note_does_not_invent_a_price() {
+        let note = match_note(1, 4, true);
+        assert!(note.contains("Only 1 listing matched"));
+        assert!(note.contains("not a typical value"));
+        assert!(note.contains("filters were tight"));
+        assert!(!note.to_ascii_lowercase().contains("worth"));
     }
 
     #[tokio::test]

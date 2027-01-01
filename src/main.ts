@@ -24,12 +24,19 @@ type ItemView = {
   mods: ModView[];
 };
 
+type ListingStat = {
+  kind: string;
+  text: string;
+};
+
 type ListingView = {
   amount: number | null;
   currency: string | null;
   currency_label: string;
   seller: string;
   item_name: string;
+  item_level: number | null;
+  stats: ListingStat[];
 };
 
 type SearchResult = {
@@ -38,6 +45,17 @@ type SearchResult = {
   trade_url: string;
   cached: boolean;
   query: unknown;
+  filter_count: number;
+  filters_tight: boolean;
+  match_note: string;
+};
+
+type SearchBudget = {
+  known: boolean;
+  windows: { hits: number; limit: number; period: number; remaining: number }[];
+  close_to_timeout: boolean;
+  wait_seconds: number | null;
+  summary: string;
 };
 
 type InitPayload = {
@@ -72,6 +90,10 @@ let searching = false;
 let results: SearchResult | null = null;
 let instantBuyout = true;
 let pasteText = "";
+let budgetText = "Search budget is unknown until the first search.";
+let budgetClose = false;
+let openListing: number | null = null;
+let budgetTimer: number | null = null;
 
 function setStatus(text: string) {
   statusText = text;
@@ -123,8 +145,10 @@ async function runSearch() {
       },
     });
     results = result;
+    openListing = null;
     const cacheNote = result.cached ? " Identical search reused from cache." : "";
-    statusText = `Found ${result.total} listings. Showing the cheapest ${result.listings.length}.${cacheNote}`;
+    statusText = `${result.match_note} Showing the cheapest ${result.listings.length}.${cacheNote}`;
+    await refreshBudget();
   } catch (err) {
     const tradeErr = err as TradeError;
     if (tradeErr && tradeErr.kind === "rate_limited") {
@@ -143,8 +167,25 @@ async function runSearch() {
 function showItem(next: ItemView) {
   item = next;
   results = null;
+  openListing = null;
   statusText = "Tick the mods that matter, then press Search.";
   render();
+}
+
+async function refreshBudget() {
+  try {
+    const budget = await invoke<SearchBudget>("search_budget");
+    budgetText = budget.summary;
+    budgetClose = budget.close_to_timeout;
+  } catch {
+    budgetText = "Search budget could not be read.";
+    budgetClose = false;
+  }
+  const budgetEl = document.querySelector<HTMLElement>(".budget");
+  if (budgetEl) {
+    budgetEl.textContent = budgetText;
+    budgetEl.classList.toggle("close", budgetClose);
+  }
 }
 
 async function parsePaste() {
@@ -191,6 +232,7 @@ function render() {
     </header>
 
     <section class="status ${waitSeconds > 0 ? "wait" : ""}">${escapeHtml(statusText)}</section>
+    <section class="budget ${budgetClose ? "close" : ""}">${escapeHtml(budgetText)}</section>
 
     <section class="paste">
       <textarea id="paste" placeholder="If copy fails, paste English item text here.">${escapeHtml(pasteText)}</textarea>
@@ -254,15 +296,21 @@ function render() {
               results.listings.length === 0
                 ? `<p class="muted">No listings returned.</p>`
                 : `<table>
-                    <thead><tr><th>Price</th><th>Currency</th><th>Seller</th></tr></thead>
+                    <thead><tr><th>Price</th><th>Currency</th><th>Seller</th><th></th></tr></thead>
                     <tbody>
                       ${results.listings
                         .map(
-                          (listing) => `<tr>
+                          (listing, index) => `<tr>
                             <td>${listing.amount ?? "—"}</td>
                             <td>${escapeHtml(listing.currency_label)}</td>
                             <td>${escapeHtml(listing.seller)}</td>
-                          </tr>`,
+                            <td><button class="eye" type="button" data-listing="${index}" title="Show this item's stats" aria-label="Show this item's stats">👁</button></td>
+                          </tr>
+                          ${
+                            openListing === index
+                              ? `<tr class="compare-row"><td colspan="4">${compareHtml(listing)}</td></tr>`
+                              : ""
+                          }`,
                         )
                         .join("")}
                     </tbody>
@@ -320,6 +368,39 @@ function render() {
       void openUrl(results.trade_url);
     }
   });
+  document.querySelectorAll<HTMLButtonElement>("button[data-listing]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const index = Number(button.dataset.listing);
+      openListing = openListing === index ? null : index;
+      render();
+    });
+  });
+}
+
+function compareHtml(listing: ListingView): string {
+  const yours = item
+    ? item.mods.map((mod) => `<li>${escapeHtml(mod.text)}</li>`).join("")
+    : "<li>No searched item.</li>";
+  const theirs =
+    listing.stats.length === 0
+      ? "<li>No stats returned for this listing.</li>"
+      : listing.stats
+          .map((stat) => `<li><span class="mod-kind">${escapeHtml(stat.kind)}</span> ${escapeHtml(stat.text)}</li>`)
+          .join("");
+  return `
+    <div class="compare">
+      <div>
+        <strong>Your item</strong>
+        <div class="muted">${escapeHtml(item?.name ?? "")} ${escapeHtml(item?.base_type ?? "")}</div>
+        <ul>${yours}</ul>
+      </div>
+      <div>
+        <strong>This listing</strong>
+        <div class="muted">${escapeHtml(listing.item_name)}${listing.item_level != null ? ` · Item Level ${listing.item_level}` : ""}</div>
+        <ul>${theirs}</ul>
+      </div>
+    </div>
+  `;
 }
 
 function escapeHtml(value: string): string {
@@ -348,9 +429,16 @@ async function boot() {
     } else {
       item = null;
       results = null;
+      openListing = null;
       setStatus(event.payload.error ?? "Could not read an item.");
     }
   });
+  await refreshBudget();
+  if (budgetTimer === null) {
+    budgetTimer = window.setInterval(() => {
+      void refreshBudget();
+    }, 2000);
+  }
   render();
 }
 

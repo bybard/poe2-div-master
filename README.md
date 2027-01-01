@@ -11,7 +11,10 @@ This tool is **not affiliated with Grinding Gear Games**. It uses the trade webs
 - You tick the mods that matter, then press **Search**. Filter changes do not search by themselves.
 - One anonymous search against `https://pathofexile2.com/api/trade/search/poe2/{league}`, then one fetch of up to 10 cheapest listings.
 - Shows price, currency, and seller, plus a link to the same search on the trade site.
-- Obeys `X-Rate-Limit-*` headers and `Retry-After`. Shows the wait. Does not retry 429 responses. Reuses an identical search for two minutes.
+- An eyeball button on each listing shows that item's stats next to the searched item.
+- If only one listing matches, the overlay says how many listings matched and whether the filters were tight. One asking price is not treated as a typical value.
+- Obeys `X-Rate-Limit-*` headers and `Retry-After`. Shows remaining search budget and when a timeout is close. Does not retry 429 responses. Reuses an identical search for two minutes.
+- The window is translucent so it is less distracting over the game.
 - Default league: **Conquerors of Wraeclast**. The league list is hardcoded because the new leagues endpoint requires login.
 
 Out of scope: login, `POESESSID`, whisper, hideout travel, OCR, memory reading, injection, and any access to the game process.
@@ -28,8 +31,10 @@ Needs Windows, Node.js 20+, and current stable Rust.
 
 ```powershell
 npm install
-npm run tauri dev
+npm run dev
 ```
+
+Then start `src-tauri\target\debug\poe2-div-master.exe`.
 
 Build a Windows installer / executable:
 

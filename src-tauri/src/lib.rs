@@ -75,6 +75,11 @@ fn search_wait(state: State<'_, AppState>) -> Option<rate_limit::RateLimitWait> 
     state.trade.search_wait()
 }
 
+#[tauri::command]
+fn search_budget(state: State<'_, AppState>) -> rate_limit::SearchBudget {
+    state.trade.search_budget()
+}
+
 fn parse_to_view(trade: &TradeClient, text: &str) -> Result<ItemView, String> {
     let item = parse_item(text, &trade.bases()).map_err(|e| e.message)?;
     Ok(trade.item_view(&item))
@@ -158,7 +163,8 @@ pub fn run() {
             read_clipboard_item,
             capture_item,
             search_listings,
-            search_wait
+            search_wait,
+            search_budget
         ])
         .run(tauri::generate_context!())
         .expect("error while running PoE2 Div Master");
