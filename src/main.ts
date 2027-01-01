@@ -94,6 +94,7 @@ let budgetText = "Search budget is unknown until the first search.";
 let budgetClose = false;
 let openListing: number | null = null;
 let budgetTimer: number | null = null;
+let showMinHelp = false;
 
 function setStatus(text: string) {
   statusText = text;
@@ -215,7 +216,7 @@ function render() {
   app.innerHTML = `
     <header>
       <div class="title-row">
-        <h1>PoE2 Price Check</h1>
+        <h1>Bards Div Master</h1>
         <label class="league">
           League
           <select id="league">
@@ -257,6 +258,18 @@ function render() {
               <input id="buyout" type="checkbox" ${instantBuyout ? "checked" : ""} />
               Instant Buyout only
             </label>
+            <div class="mods-head">
+              <span>Search filters</span>
+              <button class="help" id="min-help" type="button" title="How the filter numbers are chosen" aria-label="How the filter numbers are chosen">?</button>
+            </div>
+            <p class="help-box ${showMinHelp ? "" : "hidden"}" id="min-help-box">
+              The number next to a mod is a minimum, set a little under your roll so similar items still match.
+              If the roll is 10 or more, the minimum is 90% of the roll, rounded to a whole number.
+              If the roll is from 2 to 9, the minimum is the roll minus 1.
+              If the roll is under 2, the minimum stays the same as the roll.
+              If a mod has two numbers, such as added damage, the overlay averages them first and then uses the same rule.
+              You can edit any minimum before you search.
+            </p>
             <div class="mods">
               ${
                 item.mods.length === 0
@@ -367,6 +380,10 @@ function render() {
     if (results?.trade_url) {
       void openUrl(results.trade_url);
     }
+  });
+  document.querySelector("#min-help")?.addEventListener("click", () => {
+    showMinHelp = !showMinHelp;
+    render();
   });
   document.querySelectorAll<HTMLButtonElement>("button[data-listing]").forEach((button) => {
     button.addEventListener("click", () => {

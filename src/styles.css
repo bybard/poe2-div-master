@@ -192,6 +192,32 @@ kbd {
   margin-top: 2px;
 }
 
+.mods-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.help {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 50%;
+}
+
+.help-box {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.help-box.hidden {
+  display: none;
+}
+
 .mods {
   display: flex;
   flex-direction: column;

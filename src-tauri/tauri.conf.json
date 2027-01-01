@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "PoE2 Div Master",
+  "productName": "Bards Div Master",
   "version": "0.1.0",
   "identifier": "com.poe2divmaster.overlay",
   "build": {
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "PoE2 Price Check",
+        "title": "Bards Div Master",
         "width": 440,
         "height": 780,
         "minWidth": 380,

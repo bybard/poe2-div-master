@@ -526,15 +526,41 @@ fn listing_stats(item: &FetchItem) -> Vec<ListingStat> {
     stats
 }
 
-fn push_stats(stats: &mut Vec<ListingStat>, kind: &str, lines: Option<&[String]>) {
+fn push_stats(stats: &mut Vec<ListingStat>, kind: &str, lines: Option<&[FetchMod]>) {
     if let Some(lines) = lines {
-        for text in lines {
-            stats.push(ListingStat {
-                kind: kind.to_string(),
-                text: text.clone(),
-            });
+        for line in lines {
+            if let Some(text) = line.text() {
+                stats.push(ListingStat {
+                    kind: line.kind(kind),
+                    text,
+                });
+            }
         }
     }
+}
+
+fn clean_mod_text(text: &str) -> String {
+    let mut out = String::new();
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '[' {
+            let mut inner = String::new();
+            for next in chars.by_ref() {
+                if next == ']' {
+                    break;
+                }
+                inner.push(next);
+            }
+            if let Some((_, display)) = inner.split_once('|') {
+                out.push_str(display);
+            } else {
+                out.push_str(&inner);
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
 }
 
 fn currency_label(code: Option<&str>) -> String {
@@ -604,19 +630,72 @@ struct FetchItem {
     type_line: Option<String>,
     ilvl: Option<u32>,
     #[serde(rename = "implicitMods")]
-    implicit_mods: Option<Vec<String>>,
+    implicit_mods: Option<Vec<FetchMod>>,
     #[serde(rename = "explicitMods")]
-    explicit_mods: Option<Vec<String>>,
+    explicit_mods: Option<Vec<FetchMod>>,
     #[serde(rename = "enchantMods")]
-    enchant_mods: Option<Vec<String>>,
+    enchant_mods: Option<Vec<FetchMod>>,
     #[serde(rename = "runeMods")]
-    rune_mods: Option<Vec<String>>,
+    rune_mods: Option<Vec<FetchMod>>,
     #[serde(rename = "fracturedMods")]
-    fractured_mods: Option<Vec<String>>,
+    fractured_mods: Option<Vec<FetchMod>>,
     #[serde(rename = "craftedMods")]
-    crafted_mods: Option<Vec<String>>,
+    crafted_mods: Option<Vec<FetchMod>>,
     #[serde(rename = "desecratedMods")]
-    desecrated_mods: Option<Vec<String>>,
+    desecrated_mods: Option<Vec<FetchMod>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum FetchMod {
+    Text(String),
+    Detailed(FetchModInfo),
+}
+
+#[derive(Debug, Deserialize)]
+struct FetchModInfo {
+    description: Option<String>,
+    domain: Option<String>,
+    flags: Option<FetchModFlags>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct FetchModFlags {
+    fractured: Option<bool>,
+    crafted: Option<bool>,
+    desecrated: Option<bool>,
+}
+
+impl FetchMod {
+    fn text(&self) -> Option<String> {
+        let raw = match self {
+            FetchMod::Text(text) => text.as_str(),
+            FetchMod::Detailed(info) => info.description.as_deref().unwrap_or(""),
+        };
+        let cleaned = clean_mod_text(raw);
+        if cleaned.is_empty() {
+            None
+        } else {
+            Some(cleaned)
+        }
+    }
+
+    fn kind(&self, fallback: &str) -> String {
+        match self {
+            FetchMod::Text(_) => fallback.to_string(),
+            FetchMod::Detailed(info) => {
+                if info.flags.as_ref().and_then(|f| f.fractured).unwrap_or(false) {
+                    "fractured".into()
+                } else if info.flags.as_ref().and_then(|f| f.crafted).unwrap_or(false) {
+                    "crafted".into()
+                } else if info.flags.as_ref().and_then(|f| f.desecrated).unwrap_or(false) {
+                    "desecrated".into()
+                } else {
+                    info.domain.clone().unwrap_or_else(|| fallback.to_string())
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -704,6 +783,47 @@ mod tests {
         assert!(note.contains("not a typical value"));
         assert!(note.contains("filters were tight"));
         assert!(!note.to_ascii_lowercase().contains("worth"));
+    }
+
+    #[test]
+    fn fetch_item_reads_object_mods() {
+        let raw = r#"{
+            "result": [{
+                "listing": {
+                    "price": { "type": "~b/o", "amount": 1, "currency": "regal" },
+                    "account": { "name": "Seller#1" }
+                },
+                "item": {
+                    "name": "Sol Loop",
+                    "typeLine": "Gold Ring",
+                    "ilvl": 74,
+                    "implicitMods": [{"description": "8% increased [ItemRarity|Rarity of Items] found", "domain": "implicit"}],
+                    "explicitMods": [
+                        {"description": "+74 to [Accuracy|Accuracy] Rating", "domain": "explicit"},
+                        {"description": "+13 to [Evasion] Rating", "domain": "explicit"}
+                    ]
+                }
+            }]
+        }"#;
+        let payload: FetchResponse = serde_json::from_str(raw).unwrap();
+        let item = payload.result[0].as_ref().unwrap().item.as_ref().unwrap();
+        let stats = listing_stats(item);
+        assert_eq!(stats[0].text, "8% increased Rarity of Items found");
+        assert_eq!(stats[1].text, "+74 to Accuracy Rating");
+        assert_eq!(stats[2].text, "+13 to Evasion Rating");
+    }
+
+    #[test]
+    fn fetch_item_still_reads_legacy_string_mods() {
+        let raw = r#"{
+            "name": "Sol Loop",
+            "typeLine": "Gold Ring",
+            "explicitMods": ["+74 to Accuracy Rating"]
+        }"#;
+        let item: FetchItem = serde_json::from_str(raw).unwrap();
+        let stats = listing_stats(&item);
+        assert_eq!(stats[0].text, "+74 to Accuracy Rating");
+        assert_eq!(stats[0].kind, "explicit");
     }
 
     #[tokio::test]

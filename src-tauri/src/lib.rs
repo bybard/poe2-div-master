@@ -167,5 +167,5 @@ pub fn run() {
             search_budget
         ])
         .run(tauri::generate_context!())
-        .expect("error while running PoE2 Div Master");
+        .expect("error while running Bards Div Master");
 }

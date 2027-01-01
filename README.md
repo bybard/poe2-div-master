@@ -1,4 +1,4 @@
-# PoE2 Div Master
+# Bards Div Master
 
 Personal Windows price-check overlay for Path of Exile 2. Hover an item, press a hotkey, tick the mods that matter, then search the official trade site for the cheapest listings.
 
