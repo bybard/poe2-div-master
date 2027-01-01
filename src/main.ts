@@ -9,6 +9,7 @@ type ModView = {
   kind: string;
   stat_id: string | null;
   min: number | null;
+  max: number | null;
   selected: boolean;
   values: number[];
   template: string;
@@ -51,6 +52,7 @@ type ListingView = {
   currency_label: string;
   seller: string;
   item_name: string;
+  listing_url: string;
   item_level: number | null;
   stats: ListingStat[];
   verdict: string;
@@ -153,7 +155,7 @@ function selectedPayload() {
   if (!item) return [];
   return item.mods
     .filter((mod) => mod.selected && mod.stat_id)
-    .map((mod) => ({ index: mod.index, min: mod.min }));
+    .map((mod) => ({ index: mod.index, min: mod.min, max: mod.max }));
 }
 
 async function runSearch() {
@@ -290,7 +292,7 @@ function render() {
               <button class="help" id="min-help" type="button" title="How the filter numbers are chosen" aria-label="How the filter numbers are chosen">?</button>
             </div>
             <p class="help-box ${showMinHelp ? "" : "hidden"}" id="min-help-box">
-              The number next to a mod is a minimum set a little under your roll so similar items still match. You can edit it before you search.
+              The first number next to a mod is a minimum set a little under your roll so similar items still match. The second number is an optional maximum. Leave max empty for no maximum. You can edit both before you search.
             </p>
             ${
               item.mods.some((mod) => mod.tier)
@@ -310,7 +312,8 @@ function render() {
                       <span class="mod-kind">${escapeHtml(mod.tier ? `${mod.tier} ${mod.kind}` : mod.kind)}</span>
                       ${
                         mod.min != null
-                          ? `<input class="min" data-min="${mod.index}" type="number" step="any" value="${mod.min}" />`
+                          ? `<input class="min" data-min="${mod.index}" type="number" step="any" value="${mod.min}" title="Minimum" aria-label="Minimum" />
+                      <input class="max" data-max="${mod.index}" type="number" step="any" value="${mod.max ?? ""}" placeholder="max" title="Maximum. Empty means no maximum." aria-label="Maximum" />`
                           : ""
                       }
                     </label>`,
@@ -337,7 +340,7 @@ function render() {
                 ? `<p class="muted">No listings returned.</p>`
                 : `<p class="muted">${escapeHtml(listingRangeText(results))}</p>
                   <table>
-                    <thead><tr><th>Price</th><th>Currency</th><th>Seller</th><th>Matched stats</th><th></th></tr></thead>
+                    <thead><tr><th>Price</th><th>Currency</th><th>Seller</th><th>Matched stats</th><th></th><th></th></tr></thead>
                     <tbody>
                       ${pageListings(results)
                         .map(
@@ -347,10 +350,15 @@ function render() {
                             <td>${escapeHtml(listing.seller)}</td>
                             <td class="verdict verdict-${escapeHtml(listing.verdict_kind)}">${escapeHtml(listing.verdict)}</td>
                             <td><button class="eye" type="button" data-listing="${index}" title="Show this item's stats" aria-label="Show this item's stats">👁</button></td>
+                            <td>${
+                              listing.listing_url
+                                ? `<button class="open-listing" type="button" data-listing-url="${escapeHtml(listing.listing_url)}" title="Open this listing on the trade site" aria-label="Open this listing on the trade site">Open</button>`
+                                : ""
+                            }</td>
                           </tr>
                           ${
                             openListing === index
-                              ? `<tr class="compare-row"><td colspan="5">${compareHtml(listing)}</td></tr>`
+                              ? `<tr class="compare-row"><td colspan="6">${compareHtml(listing)}</td></tr>`
                               : ""
                           }`,
                         )
@@ -421,11 +429,31 @@ function render() {
       }
     });
   });
+  document.querySelectorAll<HTMLInputElement>("input[data-max]").forEach((input) => {
+    input.addEventListener("change", () => {
+      const index = Number(input.dataset.max);
+      const mod = item?.mods.find((entry) => entry.index === index);
+      if (mod) {
+        if (input.value.trim() === "") {
+          mod.max = null;
+          return;
+        }
+        const value = Number(input.value);
+        mod.max = Number.isFinite(value) ? value : null;
+      }
+    });
+  });
   document.querySelector("#trade-link")?.addEventListener("click", (event) => {
     event.preventDefault();
     if (results?.trade_url) {
       void openUrl(results.trade_url);
     }
+  });
+  document.querySelectorAll<HTMLButtonElement>("button[data-listing-url]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const url = button.dataset.listingUrl;
+      if (url) void openUrl(url);
+    });
   });
   document.querySelector("#min-help")?.addEventListener("click", () => {
     showMinHelp = !showMinHelp;
@@ -556,7 +584,7 @@ async function fitWindow() {
     const scale = monitor?.scaleFactor ?? 1;
     const maxWidth = monitor ? Math.floor(monitor.workArea.size.width / scale) - 24 : 900;
     const maxHeight = monitor ? Math.floor(monitor.workArea.size.height / scale) - 24 : 1000;
-    const width = Math.min(openListing !== null || results ? 680 : 440, maxWidth);
+    const width = Math.min(openListing !== null || results ? 760 : 500, maxWidth);
     const height = Math.min(Math.max(Math.ceil(root.scrollHeight) + 8, 280), maxHeight);
     document.documentElement.style.overflow = root.scrollHeight + 8 > maxHeight ? "auto" : "hidden";
     await getCurrentWindow().setSize(new LogicalSize(width, height));

@@ -26,6 +26,8 @@ pub struct ModView {
     pub kind: String,
     pub stat_id: Option<String>,
     pub min: Option<f64>,
+    #[serde(default)]
+    pub max: Option<f64>,
     pub selected: bool,
     pub values: Vec<f64>,
     pub template: String,
@@ -50,6 +52,8 @@ pub struct ItemView {
 pub struct SearchSelection {
     pub index: usize,
     pub min: Option<f64>,
+    #[serde(default)]
+    pub max: Option<f64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -86,6 +90,7 @@ pub struct ListingView {
     pub currency_label: String,
     pub seller: String,
     pub item_name: String,
+    pub listing_url: String,
     pub item_level: Option<u32>,
     pub stats: Vec<ListingStat>,
     pub verdict: String,
@@ -207,6 +212,7 @@ impl TradeClient {
                     kind: format!("{:?}", parsed_mod.kind).to_ascii_lowercase(),
                     stat_id: stat_id.clone(),
                     min: default_min(&parsed_mod.values),
+                    max: None,
                     selected: default_selected(item, parsed_mod) && stat_id.is_some(),
                     values: parsed_mod.values.clone(),
                     template: parsed_mod.template.clone(),
@@ -503,6 +509,15 @@ impl TradeClient {
                             }
                         })
                         .unwrap_or_default(),
+                    listing_url: listing_page_url(
+                        &request.league,
+                        search_id,
+                        entry
+                            .id
+                            .as_deref()
+                            .or(entry.item.as_ref().and_then(|item| item.id.as_deref()))
+                            .unwrap_or(""),
+                    ),
                     item_level: entry.item.as_ref().and_then(|item| item.ilvl),
                     stats: entry
                         .item
@@ -612,8 +627,17 @@ pub fn build_query(request: &SearchRequest) -> Value {
         if let Some(parsed_mod) = request.item.mods.iter().find(|m| m.index == selection.index) {
             if let Some(stat_id) = &parsed_mod.stat_id {
                 let mut filter = json!({ "id": stat_id, "disabled": false });
-                if let Some(min) = selection.min.or(parsed_mod.min) {
-                    filter["value"] = json!({ "min": min });
+                let min = selection.min.or(parsed_mod.min);
+                let max = selection.max.or(parsed_mod.max);
+                if min.is_some() || max.is_some() {
+                    let mut value = serde_json::Map::new();
+                    if let Some(min) = min {
+                        value.insert("min".into(), json!(min));
+                    }
+                    if let Some(max) = max {
+                        value.insert("max".into(), json!(max));
+                    }
+                    filter["value"] = Value::Object(value);
                 }
                 filters.push(filter);
             }
@@ -660,6 +684,18 @@ pub fn match_note(total: u64, filter_count: usize, filters_tight: bool) -> Strin
     format!(
         "{total} listings matched. Showing the cheapest ones. This search used {filter_count} stat filter{}.",
         if filter_count == 1 { "" } else { "s" }
+    )
+}
+
+fn listing_page_url(league: &str, search_id: &str, item_id: &str) -> String {
+    if search_id.is_empty() || item_id.is_empty() {
+        return String::new();
+    }
+    format!(
+        "{TRADE_HOST}/trade/search/poe2/{}/{}/item/{}",
+        urlencoding::encode(league),
+        urlencoding::encode(search_id),
+        urlencoding::encode(item_id)
     )
 }
 
@@ -755,6 +791,7 @@ struct FetchResponse {
 
 #[derive(Debug, Deserialize)]
 struct FetchEntry {
+    id: Option<String>,
     listing: Option<FetchListing>,
     item: Option<FetchItem>,
 }
@@ -778,6 +815,7 @@ struct FetchAccount {
 
 #[derive(Debug, Deserialize)]
 struct FetchItem {
+    id: Option<String>,
     name: Option<String>,
     #[serde(rename = "typeLine")]
     type_line: Option<String>,
@@ -1081,6 +1119,7 @@ mod tests {
                 kind: "explicit".into(),
                 stat_id: Some("explicit.stat_3299347043".into()),
                 min: Some(14.0),
+                max: None,
                 selected: true,
                 values: vec![15.0],
                 template: "# to maximum life".into(),
@@ -1093,6 +1132,7 @@ mod tests {
             selected: vec![SearchSelection {
                 index: 0,
                 min: Some(14.0),
+                max: None,
             }],
             instant_buyout: true,
         });
@@ -1106,6 +1146,54 @@ mod tests {
             "explicit.stat_3299347043"
         );
         assert_eq!(query["query"]["stats"][0]["filters"][0]["value"]["min"], 14.0);
+        assert!(query["query"]["stats"][0]["filters"][0]["value"]["max"].is_null());
+    }
+
+    #[test]
+    fn rare_query_includes_optional_stat_max() {
+        let view = ItemView {
+            item_class: "Rings".into(),
+            rarity: "Rare".into(),
+            name: "Doom Loop".into(),
+            base_type: "Gold Ring".into(),
+            item_level: Some(45),
+            quality: None,
+            sockets: None,
+            corrupted: false,
+            unidentified: false,
+            mods: vec![ModView {
+                index: 0,
+                text: "+15 to maximum Life".into(),
+                kind: "explicit".into(),
+                stat_id: Some("explicit.stat_3299347043".into()),
+                min: Some(14.0),
+                max: Some(20.0),
+                selected: true,
+                values: vec![15.0],
+                template: "# to maximum life".into(),
+                tier: None,
+            }],
+        };
+        let query = build_query(&SearchRequest {
+            league: DEFAULT_LEAGUE.into(),
+            item: view,
+            selected: vec![SearchSelection {
+                index: 0,
+                min: Some(14.0),
+                max: Some(20.0),
+            }],
+            instant_buyout: true,
+        });
+        assert_eq!(query["query"]["stats"][0]["filters"][0]["value"]["min"], 14.0);
+        assert_eq!(query["query"]["stats"][0]["filters"][0]["value"]["max"], 20.0);
+    }
+
+    #[test]
+    fn listing_page_url_points_at_one_item() {
+        let url = listing_page_url("Conquerors of Wraeclast", "abc123", "deadbeef");
+        assert!(url.contains("/trade/search/poe2/"));
+        assert!(url.ends_with("/item/deadbeef"));
+        assert!(listing_page_url("Conquerors of Wraeclast", "abc123", "").is_empty());
     }
 
     #[test]
@@ -1167,6 +1255,7 @@ mod tests {
                     kind: "explicit".into(),
                     stat_id: Some("explicit.ms".into()),
                     min: Some(18.0),
+                    max: None,
                     selected: true,
                     values: vec![20.0],
                     template: "#% increased movement speed".into(),
@@ -1178,6 +1267,7 @@ mod tests {
                     kind: "explicit".into(),
                     stat_id: Some("explicit.life".into()),
                     min: Some(27.0),
+                    max: None,
                     selected: true,
                     values: vec![30.0],
                     template: "# to maximum life".into(),
@@ -1186,8 +1276,8 @@ mod tests {
             ],
         };
         let selected = vec![
-            SearchSelection { index: 0, min: Some(18.0) },
-            SearchSelection { index: 1, min: Some(27.0) },
+            SearchSelection { index: 0, min: Some(18.0), max: None },
+            SearchSelection { index: 1, min: Some(27.0), max: None },
         ];
         let cheaper = vec![
             ListingStat {
@@ -1253,6 +1343,7 @@ mod tests {
             .map(|m| SearchSelection {
                 index: m.index,
                 min: m.min,
+                max: m.max,
             })
             .collect();
         let result = client
@@ -1268,6 +1359,7 @@ mod tests {
         assert!(result.listings.len() <= 10);
         assert!(result.trade_url.contains("/trade/search/poe2/"));
         assert!(result.listings[0].seller.len() > 0);
+        assert!(result.listings[0].listing_url.contains("/item/"));
         if result.can_load_more {
             let search_left_before = client.search_budget();
             let more = client.load_more().await.unwrap();

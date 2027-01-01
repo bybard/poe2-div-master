@@ -8,9 +8,9 @@ This tool is **not affiliated with Grinding Gear Games**. It uses the trade webs
 
 - One always-on-top window.
 - Default hotkey **Alt+E**: send one Ctrl+C, read the clipboard once, parse English item text, and show the item. The hotkey is registered so it works while Path of Exile 2 is focused, and the game does not receive E.
-- You tick the mods that matter, then press **Search**. Filter changes do not search by themselves.
+- You tick the mods that matter, then press **Search**. Filter changes do not search by themselves. Each numeric mod has a minimum and an optional maximum. An empty maximum means no maximum.
 - One anonymous search against `https://pathofexile2.com/api/trade/search/poe2/{league}`, then fetches of up to 10 listings at a time from that same search. Next 10 loads later IDs without a new search. The trade site returns a limited ID list, often 50 and at most 100.
-- Shows price, currency, and seller, plus a link to the same search on the trade site.
+- Shows price, currency, and seller, plus a link to the same search on the trade site. **Open** on a listing opens that specific item on the trade website so you can visit the seller from there.
 - An eyeball button on each listing lines up matched stats and marks yours better, worse, equal, or unable to judge.
 - Trade listings include mod tiers when the fetch payload has them. T1 is best. A copied item shows tiers only when the game text includes them.
 - The window grows and shrinks with the item, results, and comparison panel.

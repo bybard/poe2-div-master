@@ -252,7 +252,7 @@ kbd {
 .mod,
 .check {
   display: grid;
-  grid-template-columns: auto 1fr auto auto;
+  grid-template-columns: auto 1fr auto auto auto;
   gap: 6px;
   align-items: center;
   font-size: 13px;
@@ -267,9 +267,15 @@ kbd {
   color: var(--muted);
 }
 
-.min {
+.min,
+.max {
   width: 64px;
   padding: 2px 4px;
+}
+
+.open-listing {
+  padding: 2px 6px;
+  font-size: 12px;
 }
 
 table {
