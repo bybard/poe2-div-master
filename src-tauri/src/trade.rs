@@ -16,6 +16,7 @@ pub const LEAGUES: &[&str] = &[
     "Hardcore",
 ];
 const CACHE_TTL: Duration = Duration::from_secs(120);
+const FETCH_BATCH: usize = 10;
 const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -102,6 +103,9 @@ pub struct SearchResult {
     pub filter_count: usize,
     pub filters_tight: bool,
     pub match_note: String,
+    pub available_ids: usize,
+    pub can_load_more: bool,
+    pub inexact: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -124,9 +128,21 @@ impl From<RateLimitWait> for TradeError {
     }
 }
 
+#[derive(Clone)]
 struct CachedSearch {
     stored_at: Instant,
     result: SearchResult,
+    search_id: String,
+    ids: Vec<String>,
+    request: SearchRequest,
+}
+
+#[derive(Clone)]
+struct SearchSession {
+    cache_key: String,
+    search_id: String,
+    ids: Vec<String>,
+    request: SearchRequest,
 }
 
 pub struct TradeClient {
@@ -134,6 +150,7 @@ pub struct TradeClient {
     search_limit: Mutex<RateLimiter>,
     fetch_limit: Mutex<RateLimiter>,
     cache: Mutex<HashMap<String, CachedSearch>>,
+    session: Mutex<Option<SearchSession>>,
     pub stats: Mutex<Option<StatIndex>>,
     pub bases: Mutex<Vec<String>>,
 }
@@ -149,9 +166,10 @@ impl TradeClient {
             })?;
         Ok(Self {
             http,
-            search_limit: Mutex::new(RateLimiter::default()),
-            fetch_limit: Mutex::new(RateLimiter::default()),
+            search_limit: Mutex::new(RateLimiter::named("Search")),
+            fetch_limit: Mutex::new(RateLimiter::named("Fetch")),
             cache: Mutex::new(HashMap::new()),
+            session: Mutex::new(None),
             stats: Mutex::new(None),
             bases: Mutex::new(Vec::new()),
         })
@@ -215,7 +233,27 @@ impl TradeClient {
     }
 
     pub fn search_budget(&self) -> SearchBudget {
-        self.search_limit.lock().unwrap().snapshot()
+        let search = self.search_limit.lock().unwrap().snapshot();
+        let fetch = self.fetch_limit.lock().unwrap().snapshot();
+        let mut summary = search.summary.clone();
+        if fetch.known {
+            summary.push(' ');
+            summary.push_str(&fetch.summary);
+        } else {
+            summary.push_str(" Fetch budget is unknown until the first listing load.");
+        }
+        SearchBudget {
+            known: search.known || fetch.known,
+            windows: search.windows,
+            close_to_timeout: search.close_to_timeout || fetch.close_to_timeout,
+            wait_seconds: match (search.wait_seconds, fetch.wait_seconds) {
+                (Some(a), Some(b)) => Some(a.max(b)),
+                (Some(a), None) => Some(a),
+                (None, Some(b)) => Some(b),
+                (None, None) => None,
+            },
+            summary,
+        }
     }
 
     pub async fn search(&self, request: SearchRequest) -> Result<SearchResult, TradeError> {
@@ -296,11 +334,12 @@ impl TradeClient {
         }
 
         let search_id = payload.id.unwrap_or_default();
-        let ids: Vec<String> = payload.result.unwrap_or_default().into_iter().take(10).collect();
-        let listings = if ids.is_empty() {
+        let ids: Vec<String> = payload.result.unwrap_or_default();
+        let first_ids: Vec<String> = ids.iter().take(FETCH_BATCH).cloned().collect();
+        let listings = if first_ids.is_empty() {
             Vec::new()
         } else {
-            self.fetch_listings(&ids, &search_id, &request).await?
+            self.fetch_listings(&first_ids, &search_id, &request).await?
         };
 
         let trade_url = format!(
@@ -316,8 +355,60 @@ impl TradeClient {
             filter_count,
             filters_tight,
             match_note: match_note(total, filter_count, filters_tight),
+            available_ids: ids.len(),
+            can_load_more: ids.len() > first_ids.len(),
+            inexact: payload.inexact.unwrap_or(false),
         };
-        self.cache_put(cache_key, result.clone());
+        *self.session.lock().unwrap() = Some(SearchSession {
+            cache_key: cache_key.clone(),
+            search_id: search_id.clone(),
+            ids: ids.clone(),
+            request: request.clone(),
+        });
+        self.cache_put(cache_key, result.clone(), search_id, ids, request);
+        Ok(result)
+    }
+
+    pub async fn load_more(&self) -> Result<SearchResult, TradeError> {
+        let session = self
+            .session
+            .lock()
+            .unwrap()
+            .clone()
+            .ok_or_else(|| TradeError::Message {
+                message: "Search first, then load the next listings.".into(),
+            })?;
+        let mut result = self
+            .cache_get(&session.cache_key)
+            .ok_or_else(|| TradeError::Message {
+                message: "That search expired. Press Search again, then load more listings.".into(),
+            })?;
+        if result.listings.len() >= session.ids.len() {
+            result.can_load_more = false;
+            result.cached = false;
+            return Ok(result);
+        }
+        let next_ids: Vec<String> = session
+            .ids
+            .iter()
+            .skip(result.listings.len())
+            .take(FETCH_BATCH)
+            .cloned()
+            .collect();
+        let more = self
+            .fetch_listings(&next_ids, &session.search_id, &session.request)
+            .await?;
+        result.listings.extend(more);
+        result.cached = false;
+        result.available_ids = session.ids.len();
+        result.can_load_more = result.listings.len() < session.ids.len();
+        self.cache_put(
+            session.cache_key,
+            result.clone(),
+            session.search_id,
+            session.ids,
+            session.request,
+        );
         Ok(result)
     }
 
@@ -327,6 +418,11 @@ impl TradeClient {
         search_id: &str,
         request: &SearchRequest,
     ) -> Result<Vec<ListingView>, TradeError> {
+        if ids.len() > FETCH_BATCH {
+            return Err(TradeError::Message {
+                message: "Trade fetch can load at most 10 listings at a time.".into(),
+            });
+        }
         if let Some(wait) = self.fetch_limit.lock().unwrap().wait_needed() {
             return Err(wait.into());
         }
@@ -451,21 +547,40 @@ impl TradeClient {
     }
 
     fn cache_get(&self, key: &str) -> Option<SearchResult> {
-        let mut cache = self.cache.lock().unwrap();
-        cache.retain(|_, value| value.stored_at.elapsed() < CACHE_TTL);
-        cache.get(key).map(|cached| {
-            let mut result = cached.result.clone();
-            result.cached = true;
-            result
-        })
+        let cached = {
+            let mut cache = self.cache.lock().unwrap();
+            cache.retain(|_, value| value.stored_at.elapsed() < CACHE_TTL);
+            cache.get(key).cloned()
+        }?;
+        *self.session.lock().unwrap() = Some(SearchSession {
+            cache_key: key.to_string(),
+            search_id: cached.search_id.clone(),
+            ids: cached.ids.clone(),
+            request: cached.request.clone(),
+        });
+        let mut result = cached.result;
+        result.cached = true;
+        result.available_ids = cached.ids.len();
+        result.can_load_more = result.listings.len() < cached.ids.len();
+        Some(result)
     }
 
-    fn cache_put(&self, key: String, result: SearchResult) {
+    fn cache_put(
+        &self,
+        key: String,
+        result: SearchResult,
+        search_id: String,
+        ids: Vec<String>,
+        request: SearchRequest,
+    ) {
         self.cache.lock().unwrap().insert(
             key,
             CachedSearch {
                 stored_at: Instant::now(),
                 result,
+                search_id,
+                ids,
+                request,
             },
         );
     }
@@ -625,6 +740,7 @@ struct SearchResponse {
     total: Option<u64>,
     result: Option<Vec<String>>,
     error: Option<ApiError>,
+    inexact: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1152,5 +1268,25 @@ mod tests {
         assert!(result.listings.len() <= 10);
         assert!(result.trade_url.contains("/trade/search/poe2/"));
         assert!(result.listings[0].seller.len() > 0);
+        if result.can_load_more {
+            let search_left_before = client.search_budget();
+            let more = client.load_more().await.unwrap();
+            assert!(more.listings.len() > result.listings.len());
+            assert!(more.listings.len() <= result.available_ids);
+            let search_left_after = client.search_budget();
+            assert_eq!(
+                search_left_before.windows.first().map(|window| window.hits),
+                search_left_after.windows.first().map(|window| window.hits)
+            );
+        }
+    }
+
+    #[test]
+    fn next_fetch_batch_uses_later_ids_from_the_same_search() {
+        let ids: Vec<String> = (0..25).map(|n| n.to_string()).collect();
+        let first: Vec<_> = ids.iter().take(FETCH_BATCH).cloned().collect();
+        let second: Vec<_> = ids.iter().skip(first.len()).take(FETCH_BATCH).cloned().collect();
+        assert_eq!(first, (0..10).map(|n| n.to_string()).collect::<Vec<_>>());
+        assert_eq!(second, (10..20).map(|n| n.to_string()).collect::<Vec<_>>());
     }
 }

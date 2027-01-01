@@ -39,15 +39,32 @@ pub struct SearchBudget {
     pub summary: String,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct RateLimiter {
     windows: Vec<LimitWindow>,
     last_state: Vec<LimitState>,
     request_times: Vec<Instant>,
     blocked_until: Option<Instant>,
+    budget_name: &'static str,
+}
+
+impl Default for RateLimiter {
+    fn default() -> Self {
+        Self::named("Search")
+    }
 }
 
 impl RateLimiter {
+    pub fn named(budget_name: &'static str) -> Self {
+        Self {
+            windows: Vec::new(),
+            last_state: Vec::new(),
+            request_times: Vec::new(),
+            blocked_until: None,
+            budget_name,
+        }
+    }
+
     pub fn wait_needed(&self) -> Option<RateLimitWait> {
         let now = Instant::now();
         if let Some(until) = self.blocked_until {
@@ -87,7 +104,8 @@ impl RateLimiter {
                     return Some(RateLimitWait {
                         wait_seconds: wait,
                         message: format!(
-                            "Trade search budget is full ({}/{} in {}s). Wait {wait}s.",
+                            "Trade {} budget is full ({}/{} in {}s). Wait {wait}s.",
+                            self.budget_name.to_ascii_lowercase(),
                             hits, window.hits, window.period
                         ),
                     });
@@ -158,7 +176,7 @@ impl RateLimiter {
                 windows: Vec::new(),
                 close_to_timeout: wait.is_some(),
                 wait_seconds: wait.as_ref().map(|w| w.wait_seconds),
-                summary: "Search budget is unknown until the first search.".into(),
+                summary: format!("{} budget is unknown until the first {}.", self.budget_name, self.budget_name.to_ascii_lowercase()),
             };
         }
 
@@ -193,7 +211,7 @@ impl RateLimiter {
                 )
             })
             .collect();
-        let mut summary = format!("Search budget: {}.", parts.join("; "));
+        let mut summary = format!("{} budget: {}.", self.budget_name, parts.join("; "));
         if let Some(wait) = &wait {
             summary.push_str(&format!(" Timeout active: wait {}s.", wait.wait_seconds));
         } else if close_to_timeout {

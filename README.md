@@ -9,13 +9,13 @@ This tool is **not affiliated with Grinding Gear Games**. It uses the trade webs
 - One always-on-top window.
 - Default hotkey **Alt+E**: send one Ctrl+C, read the clipboard once, parse English item text, and show the item. The hotkey is registered so it works while Path of Exile 2 is focused, and the game does not receive E.
 - You tick the mods that matter, then press **Search**. Filter changes do not search by themselves.
-- One anonymous search against `https://pathofexile2.com/api/trade/search/poe2/{league}`, then one fetch of up to 10 cheapest listings.
+- One anonymous search against `https://pathofexile2.com/api/trade/search/poe2/{league}`, then fetches of up to 10 listings at a time from that same search. Next 10 loads later IDs without a new search. The trade site returns a limited ID list, often 50 and at most 100.
 - Shows price, currency, and seller, plus a link to the same search on the trade site.
 - An eyeball button on each listing lines up matched stats and marks yours better, worse, equal, or unable to judge.
 - Trade listings include mod tiers when the fetch payload has them. T1 is best. A copied item shows tiers only when the game text includes them.
 - The window grows and shrinks with the item, results, and comparison panel.
 - If only one listing matches, the overlay says how many listings matched and whether the filters were tight. One asking price is not treated as a typical value.
-- Obeys `X-Rate-Limit-*` headers and `Retry-After`. Shows remaining search budget and when a timeout is close. Does not retry 429 responses. Reuses an identical search for two minutes.
+- Obeys `X-Rate-Limit-*` headers and `Retry-After`. Shows remaining search budget and fetch budget, and when a timeout is close. Loading the next listings spends fetch budget, not search budget. Does not retry 429 responses. Reuses an identical search for two minutes.
 - The window is translucent so it is less distracting over the game.
 - Default league: **Conquerors of Wraeclast**. The league list is hardcoded because the new leagues endpoint requires login.
 

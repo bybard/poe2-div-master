@@ -71,6 +71,11 @@ async fn search_listings(
 }
 
 #[tauri::command]
+async fn load_more_listings(state: State<'_, AppState>) -> Result<SearchResult, TradeError> {
+    state.trade.load_more().await
+}
+
+#[tauri::command]
 fn search_wait(state: State<'_, AppState>) -> Option<rate_limit::RateLimitWait> {
     state.trade.search_wait()
 }
@@ -163,6 +168,7 @@ pub fn run() {
             read_clipboard_item,
             capture_item,
             search_listings,
+            load_more_listings,
             search_wait,
             search_budget
         ])

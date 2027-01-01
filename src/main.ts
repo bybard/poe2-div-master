@@ -67,6 +67,9 @@ type SearchResult = {
   filter_count: number;
   filters_tight: boolean;
   match_note: string;
+  available_ids: number;
+  can_load_more: boolean;
+  inexact: boolean;
 };
 
 type SearchBudget = {
@@ -106,7 +109,10 @@ let statusText = "Loading trade catalogs…";
 let waitSeconds = 0;
 let waitTimer: number | null = null;
 let searching = false;
+let loadingMore = false;
 let results: SearchResult | null = null;
+let listingPage = 0;
+const LISTING_PAGE_SIZE = 10;
 let instantBuyout = true;
 let pasteText = "";
 let budgetText = "Search budget is unknown until the first search.";
@@ -165,9 +171,10 @@ async function runSearch() {
       },
     });
     results = result;
+    listingPage = 0;
     openListing = null;
     const cacheNote = result.cached ? " Identical search reused from cache." : "";
-    statusText = `${result.match_note} Showing the cheapest ${result.listings.length}.${cacheNote}`;
+    statusText = `${result.match_note} ${listingRangeText(result)}.${cacheNote}`;
     await refreshBudget();
   } catch (err) {
     const tradeErr = err as TradeError;
@@ -187,6 +194,7 @@ async function runSearch() {
 function showItem(next: ItemView) {
   item = next;
   results = null;
+  listingPage = 0;
   openListing = null;
   statusText = "Tick the mods that matter, then press Search.";
   render();
@@ -327,12 +335,13 @@ function render() {
             ${
               results.listings.length === 0
                 ? `<p class="muted">No listings returned.</p>`
-                : `<table>
+                : `<p class="muted">${escapeHtml(listingRangeText(results))}</p>
+                  <table>
                     <thead><tr><th>Price</th><th>Currency</th><th>Seller</th><th>Matched stats</th><th></th></tr></thead>
                     <tbody>
-                      ${results.listings
+                      ${pageListings(results)
                         .map(
-                          (listing, index) => `<tr>
+                          ({ listing, index }) => `<tr>
                             <td>${listing.amount ?? "—"}</td>
                             <td>${escapeHtml(listing.currency_label)}</td>
                             <td>${escapeHtml(listing.seller)}</td>
@@ -347,7 +356,13 @@ function render() {
                         )
                         .join("")}
                     </tbody>
-                  </table>`
+                  </table>
+                  <div class="row listing-pager">
+                    <button id="prev-listings" type="button" ${listingPage === 0 ? "disabled" : ""}>Previous 10</button>
+                    <button id="next-listings" type="button" ${canShowNext(results) && !loadingMore && waitSeconds === 0 ? "" : "disabled"}>
+                      ${loadingMore ? "Loading…" : "Next 10"}
+                    </button>
+                  </div>`
             }
           </section>`
         : ""
@@ -374,6 +389,17 @@ function render() {
   });
   document.querySelector("#search")?.addEventListener("click", () => {
     void runSearch();
+  });
+  document.querySelector("#prev-listings")?.addEventListener("click", () => {
+    if (listingPage > 0) {
+      listingPage -= 1;
+      openListing = null;
+      if (results) statusText = `${results.match_note} ${listingRangeText(results)}.`;
+      render();
+    }
+  });
+  document.querySelector("#next-listings")?.addEventListener("click", () => {
+    void showNextListings();
   });
   document.querySelector<HTMLInputElement>("#buyout")?.addEventListener("change", (event) => {
     instantBuyout = (event.target as HTMLInputElement).checked;
@@ -413,6 +439,67 @@ function render() {
     });
   });
   void fitWindow();
+}
+
+function pageListings(result: SearchResult): { listing: ListingView; index: number }[] {
+  const start = listingPage * LISTING_PAGE_SIZE;
+  return result.listings.slice(start, start + LISTING_PAGE_SIZE).map((listing, offset) => ({
+    listing,
+    index: start + offset,
+  }));
+}
+
+function canShowNext(result: SearchResult): boolean {
+  const nextStart = (listingPage + 1) * LISTING_PAGE_SIZE;
+  return nextStart < result.listings.length || result.can_load_more;
+}
+
+function listingRangeText(result: SearchResult): string {
+  if (result.listings.length === 0) return "No listings returned";
+  const start = listingPage * LISTING_PAGE_SIZE + 1;
+  const end = Math.min(result.listings.length, (listingPage + 1) * LISTING_PAGE_SIZE);
+  const loaded = result.listings.length;
+  const available = result.available_ids || loaded;
+  const more = result.inexact || result.total > available
+    ? ` This search returned ${available} listing IDs. More matches need a new search or the trade site.`
+    : "";
+  return `Showing listings ${start}-${end} of ${loaded} loaded from ${available} in this search.${more}`;
+}
+
+async function showNextListings() {
+  if (!results || loadingMore || waitSeconds > 0) return;
+  const nextStart = (listingPage + 1) * LISTING_PAGE_SIZE;
+  if (nextStart < results.listings.length) {
+    listingPage += 1;
+    openListing = null;
+    statusText = `${results.match_note} ${listingRangeText(results)}.`;
+    render();
+    return;
+  }
+  if (!results.can_load_more) return;
+  loadingMore = true;
+  statusText = "Loading the next listings from the same search…";
+  render();
+  try {
+    const result = await invoke<SearchResult>("load_more_listings");
+    results = result;
+    listingPage += 1;
+    openListing = null;
+    statusText = `${result.match_note} ${listingRangeText(result)}. Load more used a listing fetch, not a new search.`;
+    await refreshBudget();
+  } catch (err) {
+    const tradeErr = err as TradeError;
+    if (tradeErr && tradeErr.kind === "rate_limited") {
+      startWait(tradeErr.wait_seconds ?? 60, tradeErr.message);
+    } else if (tradeErr && tradeErr.message) {
+      statusText = tradeErr.message;
+    } else {
+      statusText = String(err);
+    }
+  } finally {
+    loadingMore = false;
+    render();
+  }
 }
 
 function compareHtml(listing: ListingView): string {
@@ -504,6 +591,7 @@ async function boot() {
     } else {
       item = null;
       results = null;
+      listingPage = 0;
       openListing = null;
       setStatus(event.payload.error ?? "Could not read an item.");
     }

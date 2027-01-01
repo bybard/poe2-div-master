@@ -155,6 +155,10 @@ kbd {
   line-height: 1;
 }
 
+.listing-pager {
+  margin-top: 8px;
+}
+
 .compare {
   margin: 6px 0 8px;
 }
