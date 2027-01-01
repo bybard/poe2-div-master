@@ -335,7 +335,9 @@ impl TradeClient {
         })?;
         if let Some(error) = payload.error {
             return Err(TradeError::Message {
-                message: error.message.unwrap_or_else(|| "Search returned an error.".into()),
+                message: error
+                    .message
+                    .unwrap_or_else(|| "Search returned an error.".into()),
             });
         }
 
@@ -345,12 +347,11 @@ impl TradeClient {
         let listings = if first_ids.is_empty() {
             Vec::new()
         } else {
-            self.fetch_listings(&first_ids, &search_id, &request).await?
+            self.fetch_listings(&first_ids, &search_id, &request)
+                .await?
         };
 
-        let trade_url = format!(
-            "{TRADE_HOST}/trade/search/poe2/{encoded_league}/{search_id}"
-        );
+        let trade_url = format!("{TRADE_HOST}/trade/search/poe2/{encoded_league}/{search_id}");
         let total = payload.total.unwrap_or(listings.len() as u64);
         let result = SearchResult {
             total,
@@ -509,29 +510,16 @@ impl TradeClient {
                             }
                         })
                         .unwrap_or_default(),
-                    listing_url: listing_page_url(
-                        &request.league,
-                        search_id,
-                        entry
-                            .id
-                            .as_deref()
-                            .or(entry.item.as_ref().and_then(|item| item.id.as_deref()))
-                            .unwrap_or(""),
-                    ),
+                    listing_url: listing_page_url(&request.league, search_id),
                     item_level: entry.item.as_ref().and_then(|item| item.ilvl),
-                    stats: entry
-                        .item
-                        .as_ref()
-                        .map(listing_stats)
-                        .unwrap_or_default(),
+                    stats: entry.item.as_ref().map(listing_stats).unwrap_or_default(),
                     verdict: String::new(),
                     verdict_kind: String::new(),
                     rows: Vec::new(),
                 }
             })
             .map(|mut listing| {
-                let (verdict, verdict_kind, rows) =
-                    compare_listing(&request.item, &request.selected, &listing.stats);
+                let (verdict, verdict_kind, rows) = compare_listing(&request.item, &listing.stats);
                 listing.verdict = verdict;
                 listing.verdict_kind = verdict_kind;
                 listing.rows = rows;
@@ -624,7 +612,12 @@ pub fn build_query(request: &SearchRequest) -> Value {
 
     let mut filters = Vec::new();
     for selection in &request.selected {
-        if let Some(parsed_mod) = request.item.mods.iter().find(|m| m.index == selection.index) {
+        if let Some(parsed_mod) = request
+            .item
+            .mods
+            .iter()
+            .find(|m| m.index == selection.index)
+        {
             if let Some(stat_id) = &parsed_mod.stat_id {
                 let mut filter = json!({ "id": stat_id, "disabled": false });
                 let min = selection.min.or(parsed_mod.min);
@@ -687,15 +680,14 @@ pub fn match_note(total: u64, filter_count: usize, filters_tight: bool) -> Strin
     )
 }
 
-fn listing_page_url(league: &str, search_id: &str, item_id: &str) -> String {
-    if search_id.is_empty() || item_id.is_empty() {
+fn listing_page_url(league: &str, search_id: &str) -> String {
+    if search_id.is_empty() {
         return String::new();
     }
     format!(
-        "{TRADE_HOST}/trade/search/poe2/{}/{}/item/{}",
+        "{TRADE_HOST}/trade/search/poe2/{}/{}",
         urlencoding::encode(league),
-        urlencoding::encode(search_id),
-        urlencoding::encode(item_id)
+        urlencoding::encode(search_id)
     )
 }
 
@@ -791,7 +783,6 @@ struct FetchResponse {
 
 #[derive(Debug, Deserialize)]
 struct FetchEntry {
-    id: Option<String>,
     listing: Option<FetchListing>,
     item: Option<FetchItem>,
 }
@@ -815,7 +806,6 @@ struct FetchAccount {
 
 #[derive(Debug, Deserialize)]
 struct FetchItem {
-    id: Option<String>,
     name: Option<String>,
     #[serde(rename = "typeLine")]
     type_line: Option<String>,
@@ -881,11 +871,21 @@ impl FetchMod {
         match self {
             FetchMod::Text(_) => fallback.to_string(),
             FetchMod::Detailed(info) => {
-                if info.flags.as_ref().and_then(|f| f.fractured).unwrap_or(false) {
+                if info
+                    .flags
+                    .as_ref()
+                    .and_then(|f| f.fractured)
+                    .unwrap_or(false)
+                {
                     "fractured".into()
                 } else if info.flags.as_ref().and_then(|f| f.crafted).unwrap_or(false) {
                     "crafted".into()
-                } else if info.flags.as_ref().and_then(|f| f.desecrated).unwrap_or(false) {
+                } else if info
+                    .flags
+                    .as_ref()
+                    .and_then(|f| f.desecrated)
+                    .unwrap_or(false)
+                {
                     "desecrated".into()
                 } else {
                     info.domain.clone().unwrap_or_else(|| fallback.to_string())
@@ -918,32 +918,22 @@ fn display_trade_tier(raw: &str) -> Option<String> {
     Some(crate::parser::display_tier(tier))
 }
 
-fn compare_listing(
-    item: &ItemView,
-    selected: &[SearchSelection],
-    stats: &[ListingStat],
-) -> (String, String, Vec<CompareRow>) {
+fn compare_listing(item: &ItemView, stats: &[ListingStat]) -> (String, String, Vec<CompareRow>) {
     let mut used = vec![false; stats.len()];
     let mut rows = Vec::new();
     let mut judged = Vec::new();
 
-    let compare_mods: Vec<&ModView> = if selected.is_empty() {
-        item.mods.iter().collect()
-    } else {
-        selected
+    for parsed in &item.mods {
+        let matched = stats
             .iter()
-            .filter_map(|selection| item.mods.iter().find(|parsed| parsed.index == selection.index))
-            .collect()
-    };
-
-    for parsed in &compare_mods {
-        let matched = stats.iter().enumerate().find(|(index, stat)| {
-            !used[*index] && stat.template == parsed.template
-        });
+            .enumerate()
+            .find(|(index, stat)| !used[*index] && stat.template == parsed.template);
         if let Some((index, stat)) = matched {
             used[index] = true;
-            let result = compare_rolls(&parsed.values, &stat.values);
-            judged.push(result.clone());
+            let result = compare_rolls(&parsed.text, &parsed.values, &stat.values);
+            if result != "unknown" {
+                judged.push(result.clone());
+            }
             rows.push(CompareRow {
                 label: parsed.text.clone(),
                 yours: Some(parsed.text.clone()),
@@ -953,14 +943,13 @@ fn compare_listing(
                 result,
             });
         } else {
-            judged.push("unknown".into());
             rows.push(CompareRow {
                 label: parsed.text.clone(),
                 yours: Some(parsed.text.clone()),
                 theirs: None,
                 yours_tier: parsed.tier.clone(),
                 theirs_tier: None,
-                result: "unknown".into(),
+                result: "unmatched".into(),
             });
         }
     }
@@ -969,41 +958,12 @@ fn compare_listing(
         if used[index] {
             continue;
         }
-        let yours = item.mods.iter().find(|parsed| parsed.template == stat.template);
-        if let Some(parsed) = yours {
-            rows.push(CompareRow {
-                label: parsed.text.clone(),
-                yours: Some(parsed.text.clone()),
-                theirs: Some(stat.text.clone()),
-                yours_tier: parsed.tier.clone(),
-                theirs_tier: stat.tier.clone(),
-                result: compare_rolls(&parsed.values, &stat.values),
-            });
-        } else {
-            rows.push(CompareRow {
-                label: stat.text.clone(),
-                yours: None,
-                theirs: Some(stat.text.clone()),
-                yours_tier: None,
-                theirs_tier: stat.tier.clone(),
-                result: "unmatched".into(),
-            });
-        }
-    }
-
-    for parsed in &item.mods {
-        if compare_mods.iter().any(|selected_mod| selected_mod.index == parsed.index) {
-            continue;
-        }
-        if rows.iter().any(|row| row.yours.as_deref() == Some(parsed.text.as_str())) {
-            continue;
-        }
         rows.push(CompareRow {
-            label: parsed.text.clone(),
-            yours: Some(parsed.text.clone()),
-            theirs: None,
-            yours_tier: parsed.tier.clone(),
-            theirs_tier: None,
+            label: stat.text.clone(),
+            yours: None,
+            theirs: Some(stat.text.clone()),
+            yours_tier: None,
+            theirs_tier: stat.tier.clone(),
             result: "unmatched".into(),
         });
     }
@@ -1012,25 +972,89 @@ fn compare_listing(
     (verdict, kind, rows)
 }
 
-fn compare_rolls(yours: &[f64], theirs: &[f64]) -> String {
+fn compare_rolls(text: &str, yours: &[f64], theirs: &[f64]) -> String {
     if yours.is_empty() || theirs.is_empty() || yours.len() != theirs.len() {
         return "unknown".into();
     }
-    let mut better = false;
-    let mut worse = false;
-    for (your_roll, their_roll) in yours.iter().zip(theirs.iter()) {
-        if your_roll > their_roll {
-            better = true;
-        } else if your_roll < their_roll {
-            worse = true;
+    let invert = lower_roll_is_better(text);
+    let bands: Vec<&str> = yours
+        .iter()
+        .zip(theirs.iter())
+        .map(|(your_roll, their_roll)| roll_band(*your_roll, *their_roll, invert))
+        .collect();
+    combine_bands(&bands)
+}
+
+fn roll_band(yours: f64, theirs: f64, lower_is_better: bool) -> &'static str {
+    if yours == theirs {
+        return "close";
+    }
+    let larger = yours.abs().max(theirs.abs());
+    if larger == 0.0 {
+        return "close";
+    }
+    let gap = (yours - theirs).abs() / larger;
+    let yours_better = if lower_is_better {
+        yours < theirs
+    } else {
+        yours > theirs
+    };
+    if gap <= 0.02 {
+        "close"
+    } else if gap < 0.50 {
+        if yours_better {
+            "stronger"
+        } else {
+            "weaker"
         }
+    } else if yours_better {
+        "much_stronger"
+    } else {
+        "much_weaker"
     }
-    match (better, worse) {
-        (false, false) => "equal".into(),
-        (true, false) => "better".into(),
-        (false, true) => "worse".into(),
-        (true, true) => "mixed".into(),
+}
+
+fn combine_bands(bands: &[&str]) -> String {
+    if bands.is_empty() {
+        return "unknown".into();
     }
+    let better = bands
+        .iter()
+        .any(|band| *band == "stronger" || *band == "much_stronger");
+    let worse = bands
+        .iter()
+        .any(|band| *band == "weaker" || *band == "much_weaker");
+    if better && worse {
+        return "mixed".into();
+    }
+    if bands.iter().all(|band| *band == "close") {
+        return "close".into();
+    }
+    if better {
+        if bands.iter().any(|band| *band == "much_stronger") {
+            "much_stronger".into()
+        } else {
+            "stronger".into()
+        }
+    } else if bands.iter().any(|band| *band == "much_weaker") {
+        "much_weaker".into()
+    } else {
+        "weaker".into()
+    }
+}
+
+fn lower_roll_is_better(text: &str) -> bool {
+    let text = text.to_ascii_lowercase();
+    let increased = text.contains("increased") || text.contains(" more ");
+    let reduced = text.contains("reduced") || text.contains(" less ");
+    let drawback_cost = text.contains("attribute requirement")
+        || text.contains("mana cost")
+        || text.contains("skill cost");
+    let damage_taken = text.contains("damage taken");
+    if drawback_cost || damage_taken {
+        return increased;
+    }
+    reduced
 }
 
 fn listing_verdict(results: &[String]) -> (String, String) {
@@ -1040,28 +1064,29 @@ fn listing_verdict(results: &[String]) -> (String, String) {
             "unknown".into(),
         );
     }
-    if results.iter().any(|result| result == "unknown") {
-        return (
-            "Cannot judge this listing: a matched stat has no usable roll.".into(),
-            "unknown".into(),
-        );
-    }
-    let better = results.iter().any(|result| result == "better" || result == "mixed");
-    let worse = results.iter().any(|result| result == "worse" || result == "mixed");
+    let better = results
+        .iter()
+        .any(|result| result == "stronger" || result == "much_stronger" || result == "mixed");
+    let worse = results
+        .iter()
+        .any(|result| result == "weaker" || result == "much_weaker" || result == "mixed");
     match (better, worse) {
-        (false, false) => ("Equal on matched stats.".into(), "equal".into()),
-        (true, false) => (
-            "Your item is better on matched stats.".into(),
-            "better".into(),
-        ),
-        (false, true) => (
-            "This listing is better on matched stats.".into(),
-            "worse".into(),
-        ),
-        (true, true) => (
-            "Mixed: some matched stats are better, some worse.".into(),
-            "mixed".into(),
-        ),
+        (true, true) => ("Mixed".into(), "mixed".into()),
+        (false, false) => ("Close".into(), "close".into()),
+        (true, false) => {
+            if results.iter().any(|result| result == "much_stronger") {
+                ("Much stronger".into(), "much_stronger".into())
+            } else {
+                ("Stronger".into(), "stronger".into())
+            }
+        }
+        (false, true) => {
+            if results.iter().any(|result| result == "much_weaker") {
+                ("Much weaker".into(), "much_weaker".into())
+            } else {
+                ("Weaker".into(), "weaker".into())
+            }
+        }
     }
 }
 
@@ -1145,7 +1170,10 @@ mod tests {
             query["query"]["stats"][0]["filters"][0]["id"],
             "explicit.stat_3299347043"
         );
-        assert_eq!(query["query"]["stats"][0]["filters"][0]["value"]["min"], 14.0);
+        assert_eq!(
+            query["query"]["stats"][0]["filters"][0]["value"]["min"],
+            14.0
+        );
         assert!(query["query"]["stats"][0]["filters"][0]["value"]["max"].is_null());
     }
 
@@ -1184,16 +1212,25 @@ mod tests {
             }],
             instant_buyout: true,
         });
-        assert_eq!(query["query"]["stats"][0]["filters"][0]["value"]["min"], 14.0);
-        assert_eq!(query["query"]["stats"][0]["filters"][0]["value"]["max"], 20.0);
+        assert_eq!(
+            query["query"]["stats"][0]["filters"][0]["value"]["min"],
+            14.0
+        );
+        assert_eq!(
+            query["query"]["stats"][0]["filters"][0]["value"]["max"],
+            20.0
+        );
     }
 
     #[test]
-    fn listing_page_url_points_at_one_item() {
-        let url = listing_page_url("Conquerors of Wraeclast", "abc123", "deadbeef");
-        assert!(url.contains("/trade/search/poe2/"));
-        assert!(url.ends_with("/item/deadbeef"));
-        assert!(listing_page_url("Conquerors of Wraeclast", "abc123", "").is_empty());
+    fn listing_page_url_opens_the_same_trade_search() {
+        let url = listing_page_url("Conquerors of Wraeclast", "abc123");
+        assert_eq!(
+            url,
+            "https://pathofexile2.com/trade/search/poe2/Conquerors%20of%20Wraeclast/abc123"
+        );
+        assert!(!url.contains("/item/"));
+        assert!(listing_page_url("Conquerors of Wraeclast", "").is_empty());
     }
 
     #[test]
@@ -1275,10 +1312,6 @@ mod tests {
                 },
             ],
         };
-        let selected = vec![
-            SearchSelection { index: 0, min: Some(18.0), max: None },
-            SearchSelection { index: 1, min: Some(27.0), max: None },
-        ];
         let cheaper = vec![
             ListingStat {
                 kind: "explicit".into(),
@@ -1295,11 +1328,11 @@ mod tests {
                 tier: Some("T4".into()),
             },
         ];
-        let (verdict, kind, rows) = compare_listing(&item, &selected, &cheaper);
-        assert_eq!(kind, "better");
-        assert!(verdict.contains("Your item is better"));
-        assert_eq!(rows[0].result, "better");
-        assert_eq!(rows[1].result, "better");
+        let (verdict, kind, rows) = compare_listing(&item, &cheaper);
+        assert_eq!(kind, "stronger");
+        assert_eq!(verdict, "Stronger");
+        assert_eq!(rows[0].result, "stronger");
+        assert_eq!(rows[1].result, "stronger");
 
         let missing = vec![ListingStat {
             kind: "explicit".into(),
@@ -1308,8 +1341,184 @@ mod tests {
             template: "#% increased movement speed".into(),
             tier: None,
         }];
-        let (_, unknown_kind, _) = compare_listing(&item, &selected, &missing);
-        assert_eq!(unknown_kind, "unknown");
+        let (_, missing_kind, missing_rows) = compare_listing(&item, &missing);
+        assert_eq!(missing_kind, "stronger");
+        assert_eq!(missing_rows[1].result, "unmatched");
+    }
+
+    fn sample_mod(
+        index: usize,
+        text: &str,
+        values: Vec<f64>,
+        template: &str,
+        selected: bool,
+    ) -> ModView {
+        ModView {
+            index,
+            text: text.into(),
+            kind: "explicit".into(),
+            stat_id: Some(format!("explicit.{index}")),
+            min: values.first().copied(),
+            max: None,
+            selected,
+            values,
+            template: template.into(),
+            tier: None,
+        }
+    }
+
+    fn sample_item(mods: Vec<ModView>) -> ItemView {
+        ItemView {
+            item_class: "Boots".into(),
+            rarity: "Rare".into(),
+            name: "Spirit Pace".into(),
+            base_type: "Charmed Shoes".into(),
+            item_level: Some(70),
+            quality: None,
+            sockets: None,
+            corrupted: false,
+            unidentified: false,
+            mods,
+        }
+    }
+
+    fn sample_stat(text: &str, values: Vec<f64>, template: &str) -> ListingStat {
+        ListingStat {
+            kind: "explicit".into(),
+            text: text.into(),
+            values,
+            template: template.into(),
+            tier: None,
+        }
+    }
+
+    #[test]
+    fn verdict_uses_every_matched_stat_not_only_ticked_mods() {
+        let item = sample_item(vec![
+            sample_mod(
+                0,
+                "20% increased Movement Speed",
+                vec![20.0],
+                "#% increased movement speed",
+                true,
+            ),
+            sample_mod(
+                1,
+                "+30 to maximum Life",
+                vec![30.0],
+                "# to maximum life",
+                true,
+            ),
+            sample_mod(2, "+40 to Armour", vec![40.0], "# to armour", false),
+            sample_mod(
+                3,
+                "+20% to Fire Resistance",
+                vec![20.0],
+                "#% to fire resistance",
+                false,
+            ),
+            sample_mod(
+                4,
+                "10% increased Rarity of Items found",
+                vec![10.0],
+                "#% increased rarity of items found",
+                false,
+            ),
+        ]);
+        let listing = vec![
+            sample_stat(
+                "18% increased Movement Speed",
+                vec![18.0],
+                "#% increased movement speed",
+            ),
+            sample_stat("+28 to maximum Life", vec![28.0], "# to maximum life"),
+            sample_stat("+80 to Armour", vec![80.0], "# to armour"),
+            sample_stat(
+                "+19% to Fire Resistance",
+                vec![19.0],
+                "#% to fire resistance",
+            ),
+            sample_stat(
+                "10% increased Rarity of Items found",
+                vec![10.0],
+                "#% increased rarity of items found",
+            ),
+            sample_stat("+12 to Dexterity", vec![12.0], "# to dexterity"),
+        ];
+        let (verdict, kind, rows) = compare_listing(&item, &listing);
+        assert_eq!(kind, "mixed");
+        assert_eq!(verdict, "Mixed");
+        assert_eq!(rows[0].result, "stronger");
+        assert_eq!(rows[1].result, "stronger");
+        assert_eq!(rows[2].result, "much_weaker");
+        assert_eq!(rows[5].result, "unmatched");
+    }
+
+    #[test]
+    fn relative_bands_use_gap_over_the_larger_roll() {
+        assert_eq!(roll_band(100.0, 100.0, false), "close");
+        assert_eq!(roll_band(100.0, 98.0, false), "close");
+        assert_eq!(roll_band(110.0, 100.0, false), "stronger");
+        assert_eq!(roll_band(100.0, 110.0, false), "weaker");
+        assert_eq!(roll_band(200.0, 50.0, false), "much_stronger");
+        assert_eq!(roll_band(50.0, 200.0, false), "much_weaker");
+        assert_eq!(
+            compare_rolls("+50 to Armour", &[50.0], &[200.0]),
+            "much_weaker"
+        );
+    }
+
+    #[test]
+    fn lower_roll_is_better_for_reduced_maximum_life() {
+        assert!(lower_roll_is_better("30% reduced maximum Life"));
+        assert!(!lower_roll_is_better("35% reduced Attribute Requirements"));
+        assert_eq!(
+            compare_rolls("20% reduced maximum Life", &[20.0], &[30.0]),
+            "stronger"
+        );
+        assert_eq!(
+            compare_rolls("30% reduced maximum Life", &[30.0], &[20.0]),
+            "weaker"
+        );
+        let item = sample_item(vec![sample_mod(
+            0,
+            "20% reduced maximum Life",
+            vec![20.0],
+            "#% reduced maximum life",
+            false,
+        )]);
+        let listing = vec![sample_stat(
+            "30% reduced maximum Life",
+            vec![30.0],
+            "#% reduced maximum life",
+        )];
+        let (verdict, kind, rows) = compare_listing(&item, &listing);
+        assert_eq!(rows[0].result, "stronger");
+        assert_eq!(kind, "stronger");
+        assert_eq!(verdict, "Stronger");
+    }
+
+    #[test]
+    fn matched_stat_without_a_usable_roll_is_not_colored() {
+        assert_eq!(compare_rolls("Cannot be Frozen", &[], &[]), "unknown");
+        let item = sample_item(vec![
+            sample_mod(
+                0,
+                "+30 to maximum Life",
+                vec![30.0],
+                "# to maximum life",
+                true,
+            ),
+            sample_mod(1, "Cannot be Frozen", vec![], "cannot be frozen", false),
+        ]);
+        let listing = vec![
+            sample_stat("+30 to maximum Life", vec![30.0], "# to maximum life"),
+            sample_stat("Cannot be Frozen", vec![], "cannot be frozen"),
+        ];
+        let (verdict, kind, rows) = compare_listing(&item, &listing);
+        assert_eq!(rows[1].result, "unknown");
+        assert_eq!(kind, "close");
+        assert_eq!(verdict, "Close");
     }
 
     #[test]
@@ -1359,7 +1568,8 @@ mod tests {
         assert!(result.listings.len() <= 10);
         assert!(result.trade_url.contains("/trade/search/poe2/"));
         assert!(result.listings[0].seller.len() > 0);
-        assert!(result.listings[0].listing_url.contains("/item/"));
+        assert_eq!(result.listings[0].listing_url, result.trade_url);
+        assert!(!result.listings[0].listing_url.contains("/item/"));
         if result.can_load_more {
             let search_left_before = client.search_budget();
             let more = client.load_more().await.unwrap();
@@ -1377,7 +1587,12 @@ mod tests {
     fn next_fetch_batch_uses_later_ids_from_the_same_search() {
         let ids: Vec<String> = (0..25).map(|n| n.to_string()).collect();
         let first: Vec<_> = ids.iter().take(FETCH_BATCH).cloned().collect();
-        let second: Vec<_> = ids.iter().skip(first.len()).take(FETCH_BATCH).cloned().collect();
+        let second: Vec<_> = ids
+            .iter()
+            .skip(first.len())
+            .take(FETCH_BATCH)
+            .cloned()
+            .collect();
         assert_eq!(first, (0..10).map(|n| n.to_string()).collect::<Vec<_>>());
         assert_eq!(second, (10..20).map(|n| n.to_string()).collect::<Vec<_>>());
     }

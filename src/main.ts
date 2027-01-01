@@ -122,6 +122,39 @@ let budgetClose = false;
 let openListing: number | null = null;
 let budgetTimer: number | null = null;
 let showMinHelp = false;
+let showVerdictHelp = false;
+
+const CURRENCY_ICONS = new Set([
+  "wisdom",
+  "transmute",
+  "aug",
+  "chance",
+  "alch",
+  "chaos",
+  "greater-chaos-orb",
+  "perfect-chaos-orb",
+  "vaal",
+  "regal",
+  "greater-regal-orb",
+  "perfect-regal-orb",
+  "exalted",
+  "greater-exalted-orb",
+  "perfect-exalted-orb",
+  "divine",
+  "annul",
+  "artificers",
+  "fracturing-orb",
+  "mirror",
+  "hinekoras-lock",
+  "lesser-jewellers-orb",
+  "greater-jewellers-orb",
+  "perfect-jewellers-orb",
+  "scrap",
+  "whetstone",
+  "etcher",
+  "bauble",
+  "gcp",
+]);
 
 function setStatus(text: string) {
   statusText = text;
@@ -333,8 +366,12 @@ function render() {
         ? `<section class="results">
             <div class="results-head">
               <h2>Cheapest listings</h2>
+              <button class="help" id="verdict-help" type="button" title="How the matched-stat verdict works" aria-label="How the matched-stat verdict works">?</button>
               <a href="#" id="trade-link">Open this search on the trade site</a>
             </div>
+            <p class="help-box ${showVerdictHelp ? "" : "hidden"}" id="verdict-help-box">
+              Ticked mods set the trade search. The verdict uses every stat that matches between your item and the listing.
+            </p>
             ${
               results.listings.length === 0
                 ? `<p class="muted">No listings returned.</p>`
@@ -346,13 +383,13 @@ function render() {
                         .map(
                           ({ listing, index }) => `<tr>
                             <td>${listing.amount ?? "—"}</td>
-                            <td>${escapeHtml(listing.currency_label)}</td>
+                            <td>${currencyHtml(listing)}</td>
                             <td>${escapeHtml(listing.seller)}</td>
                             <td class="verdict verdict-${escapeHtml(listing.verdict_kind)}">${escapeHtml(listing.verdict)}</td>
                             <td><button class="eye" type="button" data-listing="${index}" title="Show this item's stats" aria-label="Show this item's stats">👁</button></td>
                             <td>${
                               listing.listing_url
-                                ? `<button class="open-listing" type="button" data-listing-url="${escapeHtml(listing.listing_url)}" title="Open this listing on the trade site" aria-label="Open this listing on the trade site">Open</button>`
+                                ? `<button class="open-listing" type="button" data-listing-url="${escapeHtml(listing.listing_url)}" title="Open this search on the trade site" aria-label="Open this search on the trade site">Open</button>`
                                 : ""
                             }</td>
                           </tr>
@@ -459,6 +496,10 @@ function render() {
     showMinHelp = !showMinHelp;
     render();
   });
+  document.querySelector("#verdict-help")?.addEventListener("click", () => {
+    showVerdictHelp = !showVerdictHelp;
+    render();
+  });
   document.querySelectorAll<HTMLButtonElement>("button[data-listing]").forEach((button) => {
     button.addEventListener("click", () => {
       const index = Number(button.dataset.listing);
@@ -561,12 +602,16 @@ function tierSuffix(tier: string | null): string {
 
 function resultLabel(result: string): string {
   switch (result) {
-    case "better":
-      return "Yours better";
-    case "worse":
-      return "Listing better";
-    case "equal":
-      return "Equal";
+    case "much_stronger":
+      return "Much stronger";
+    case "stronger":
+      return "Stronger";
+    case "close":
+      return "Close";
+    case "weaker":
+      return "Weaker";
+    case "much_weaker":
+      return "Much weaker";
     case "mixed":
       return "Mixed";
     case "unknown":
@@ -574,6 +619,20 @@ function resultLabel(result: string): string {
     default:
       return "Not matched";
   }
+}
+
+function currencyHtml(listing: ListingView): string {
+  const name = escapeHtml(listing.currency_label);
+  const icon = currencyIconSrc(listing.currency);
+  if (!icon) return name;
+  return `<span class="currency"><img class="currency-icon" src="${icon}" alt="" onerror="this.remove()" />${name}</span>`;
+}
+
+function currencyIconSrc(code: string | null): string | null {
+  if (!code) return null;
+  const key = code === "exa" ? "exalted" : code;
+  if (!CURRENCY_ICONS.has(key)) return null;
+  return `/currency/${key}.png`;
 }
 
 async function fitWindow() {

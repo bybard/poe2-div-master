@@ -57,6 +57,10 @@ h2 {
   align-items: center;
 }
 
+.results-head h2 {
+  margin-right: auto;
+}
+
 .league {
   display: flex;
   flex-direction: column;
@@ -177,16 +181,24 @@ kbd {
   font-size: 12px;
 }
 
-.verdict-better {
-  color: #8fdf8f;
+.verdict-close {
+  color: #6cb6ff;
 }
 
-.verdict-worse {
-  color: #e0a15a;
+.verdict-stronger {
+  color: #7dce7d;
 }
 
-.verdict-equal {
-  color: var(--text);
+.verdict-much_stronger {
+  color: #3dff6a;
+}
+
+.verdict-weaker {
+  color: #e6d35a;
+}
+
+.verdict-much_weaker {
+  color: #ff5a5a;
 }
 
 .verdict-mixed,
@@ -276,6 +288,18 @@ kbd {
 .open-listing {
   padding: 2px 6px;
   font-size: 12px;
+}
+
+.currency {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.currency-icon {
+  width: 18px;
+  height: 18px;
+  object-fit: contain;
 }
 
 table {
