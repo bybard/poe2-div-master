@@ -1,0 +1,28 @@
+[package]
+name = "poe2-div-master"
+version = "0.1.0"
+description = "Personal Path of Exile 2 price-check overlay"
+authors = ["Bradly Valadez"]
+edition = "2021"
+
+[lib]
+name = "poe2_div_master_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-opener = "2"
+tauri-plugin-global-shortcut = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+tokio = { version = "1", features = ["sync", "time", "macros", "rt-multi-thread"] }
+urlencoding = "2"
+arboard = "3"
+
+[target.'cfg(windows)'.dependencies]
+enigo = "0.3"
