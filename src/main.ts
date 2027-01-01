@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { currentMonitor, getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
 import { openUrl } from "@tauri-apps/plugin-opener";
 
 type ModView = {
@@ -9,6 +10,9 @@ type ModView = {
   stat_id: string | null;
   min: number | null;
   selected: boolean;
+  values: number[];
+  template: string;
+  tier: string | null;
 };
 
 type ItemView = {
@@ -27,6 +31,18 @@ type ItemView = {
 type ListingStat = {
   kind: string;
   text: string;
+  values: number[];
+  template: string;
+  tier: string | null;
+};
+
+type CompareRow = {
+  label: string;
+  yours: string | null;
+  theirs: string | null;
+  yours_tier: string | null;
+  theirs_tier: string | null;
+  result: string;
 };
 
 type ListingView = {
@@ -37,6 +53,9 @@ type ListingView = {
   item_name: string;
   item_level: number | null;
   stats: ListingStat[];
+  verdict: string;
+  verdict_kind: string;
+  rows: CompareRow[];
 };
 
 type SearchResult = {
@@ -263,13 +282,13 @@ function render() {
               <button class="help" id="min-help" type="button" title="How the filter numbers are chosen" aria-label="How the filter numbers are chosen">?</button>
             </div>
             <p class="help-box ${showMinHelp ? "" : "hidden"}" id="min-help-box">
-              The number next to a mod is a minimum, set a little under your roll so similar items still match.
-              If the roll is 10 or more, the minimum is 90% of the roll, rounded to a whole number.
-              If the roll is from 2 to 9, the minimum is the roll minus 1.
-              If the roll is under 2, the minimum stays the same as the roll.
-              If a mod has two numbers, such as added damage, the overlay averages them first and then uses the same rule.
-              You can edit any minimum before you search.
+              The number next to a mod is a minimum set a little under your roll so similar items still match. You can edit it before you search.
             </p>
+            ${
+              item.mods.some((mod) => mod.tier)
+                ? ""
+                : `<p class="muted">This copied item has no tier data.</p>`
+            }
             <div class="mods">
               ${
                 item.mods.length === 0
@@ -280,7 +299,7 @@ function render() {
                     <label class="mod ${mod.stat_id ? "" : "unmatched"}">
                       <input type="checkbox" data-index="${mod.index}" ${mod.selected ? "checked" : ""} ${mod.stat_id ? "" : "disabled"} />
                       <span class="mod-text">${escapeHtml(mod.text)}</span>
-                      <span class="mod-kind">${escapeHtml(mod.kind)}</span>
+                      <span class="mod-kind">${escapeHtml(mod.tier ? `${mod.tier} ${mod.kind}` : mod.kind)}</span>
                       ${
                         mod.min != null
                           ? `<input class="min" data-min="${mod.index}" type="number" step="any" value="${mod.min}" />`
@@ -309,7 +328,7 @@ function render() {
               results.listings.length === 0
                 ? `<p class="muted">No listings returned.</p>`
                 : `<table>
-                    <thead><tr><th>Price</th><th>Currency</th><th>Seller</th><th></th></tr></thead>
+                    <thead><tr><th>Price</th><th>Currency</th><th>Seller</th><th>Matched stats</th><th></th></tr></thead>
                     <tbody>
                       ${results.listings
                         .map(
@@ -317,11 +336,12 @@ function render() {
                             <td>${listing.amount ?? "—"}</td>
                             <td>${escapeHtml(listing.currency_label)}</td>
                             <td>${escapeHtml(listing.seller)}</td>
+                            <td class="verdict verdict-${escapeHtml(listing.verdict_kind)}">${escapeHtml(listing.verdict)}</td>
                             <td><button class="eye" type="button" data-listing="${index}" title="Show this item's stats" aria-label="Show this item's stats">👁</button></td>
                           </tr>
                           ${
                             openListing === index
-                              ? `<tr class="compare-row"><td colspan="4">${compareHtml(listing)}</td></tr>`
+                              ? `<tr class="compare-row"><td colspan="5">${compareHtml(listing)}</td></tr>`
                               : ""
                           }`,
                         )
@@ -392,32 +412,70 @@ function render() {
       render();
     });
   });
+  void fitWindow();
 }
 
 function compareHtml(listing: ListingView): string {
-  const yours = item
-    ? item.mods.map((mod) => `<li>${escapeHtml(mod.text)}</li>`).join("")
-    : "<li>No searched item.</li>";
-  const theirs =
-    listing.stats.length === 0
-      ? "<li>No stats returned for this listing.</li>"
-      : listing.stats
-          .map((stat) => `<li><span class="mod-kind">${escapeHtml(stat.kind)}</span> ${escapeHtml(stat.text)}</li>`)
+  const rows =
+    listing.rows.length === 0
+      ? `<tr><td colspan="3">No stats returned for this listing.</td></tr>`
+      : listing.rows
+          .map(
+            (row) => `<tr>
+              <td>${escapeHtml(row.yours ?? "—")}${tierSuffix(row.yours_tier)}</td>
+              <td>${escapeHtml(row.theirs ?? "—")}${tierSuffix(row.theirs_tier)}</td>
+              <td class="verdict verdict-${escapeHtml(row.result)}">${escapeHtml(resultLabel(row.result))}</td>
+            </tr>`,
+          )
           .join("");
   return `
     <div class="compare">
-      <div>
-        <strong>Your item</strong>
-        <div class="muted">${escapeHtml(item?.name ?? "")} ${escapeHtml(item?.base_type ?? "")}</div>
-        <ul>${yours}</ul>
-      </div>
-      <div>
-        <strong>This listing</strong>
-        <div class="muted">${escapeHtml(listing.item_name)}${listing.item_level != null ? ` · Item Level ${listing.item_level}` : ""}</div>
-        <ul>${theirs}</ul>
-      </div>
+      <div class="muted">${escapeHtml(item?.name ?? "")} ${escapeHtml(item?.base_type ?? "")} vs ${escapeHtml(listing.item_name)}${listing.item_level != null ? ` · Item Level ${listing.item_level}` : ""}</div>
+      <p class="verdict verdict-${escapeHtml(listing.verdict_kind)}">${escapeHtml(listing.verdict)}</p>
+      <table class="compare-table">
+        <thead><tr><th>Your item</th><th>This listing</th><th>Match</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
     </div>
   `;
+}
+
+function tierSuffix(tier: string | null): string {
+  return tier ? ` <span class="mod-kind">${escapeHtml(tier)}</span>` : "";
+}
+
+function resultLabel(result: string): string {
+  switch (result) {
+    case "better":
+      return "Yours better";
+    case "worse":
+      return "Listing better";
+    case "equal":
+      return "Equal";
+    case "mixed":
+      return "Mixed";
+    case "unknown":
+      return "Cannot judge";
+    default:
+      return "Not matched";
+  }
+}
+
+async function fitWindow() {
+  const root = document.querySelector<HTMLElement>("#app");
+  if (!root) return;
+  try {
+    const monitor = await currentMonitor();
+    const scale = monitor?.scaleFactor ?? 1;
+    const maxWidth = monitor ? Math.floor(monitor.workArea.size.width / scale) - 24 : 900;
+    const maxHeight = monitor ? Math.floor(monitor.workArea.size.height / scale) - 24 : 1000;
+    const width = Math.min(openListing !== null || results ? 680 : 440, maxWidth);
+    const height = Math.min(Math.max(Math.ceil(root.scrollHeight) + 8, 280), maxHeight);
+    document.documentElement.style.overflow = root.scrollHeight + 8 > maxHeight ? "auto" : "hidden";
+    await getCurrentWindow().setSize(new LogicalSize(width, height));
+  } catch {
+    // The Vite page can open outside the Tauri window.
+  }
 }
 
 function escapeHtml(value: string): string {

@@ -34,6 +34,7 @@ pub struct ParsedMod {
     pub kind: ModKind,
     pub values: Vec<f64>,
     pub template: String,
+    pub tier: Option<u8>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -167,6 +168,7 @@ pub fn parse_item(text: &str, known_bases: &[String]) -> Result<ParsedItem, Pars
     let mut unidentified = false;
     let mut mods = Vec::new();
     let mut pending_kind: Option<ModKind> = None;
+    let mut pending_tier: Option<u8> = None;
 
     for section in sections.iter().skip(1) {
         for raw_line in section {
@@ -212,16 +214,18 @@ pub fn parse_item(text: &str, known_bases: &[String]) -> Result<ParsedItem, Pars
             }
             if header_re().is_match(line) {
                 pending_kind = kind_from_header(line);
+                pending_tier = tier_from_header(line);
                 continue;
             }
             if is_property_line(line) {
                 continue;
             }
-            if let Some(parsed) = parse_mod_line(line, pending_kind) {
+            if let Some(parsed) = parse_mod_line(line, pending_kind, pending_tier) {
                 mods.push(parsed);
             }
         }
         pending_kind = None;
+        pending_tier = None;
     }
 
     Ok(ParsedItem {
@@ -352,7 +356,23 @@ fn is_property_line(line: &str) -> bool {
     PREFIXES.iter().any(|prefix| line.starts_with(prefix))
 }
 
-fn parse_mod_line(line: &str, pending_kind: Option<ModKind>) -> Option<ParsedMod> {
+fn tier_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"(?i)\(Tier:\s*(\d+)\)").unwrap())
+}
+
+fn tier_from_header(line: &str) -> Option<u8> {
+    tier_re()
+        .captures(line)
+        .and_then(|caps| caps.get(1))
+        .and_then(|m| m.as_str().parse().ok())
+}
+
+pub fn display_tier(tier: u8) -> String {
+    format!("T{tier}")
+}
+
+fn parse_mod_line(line: &str, pending_kind: Option<ModKind>, pending_tier: Option<u8>) -> Option<ParsedMod> {
     if line.starts_with('{') || line.starts_with('(') && line.ends_with(')') && !line.contains(' ') {
         return None;
     }
@@ -362,6 +382,7 @@ fn parse_mod_line(line: &str, pending_kind: Option<ModKind>) -> Option<ParsedMod
             kind: ModKind::Skill,
             values: Vec::new(),
             template: template_of(line),
+            tier: pending_tier,
         });
     }
 
@@ -403,6 +424,7 @@ fn parse_mod_line(line: &str, pending_kind: Option<ModKind>) -> Option<ParsedMod
         text,
         kind,
         values,
+        tier: pending_tier,
     })
 }
 
@@ -626,6 +648,9 @@ Reforges a rare item with new random modifiers
         assert_eq!(item.mods[2].text, "+108 to maximum Life");
         assert_eq!(item.mods[2].values, vec![108.0]);
         assert_eq!(item.mods[2].template, "# to maximum life");
+        assert_eq!(item.mods[2].tier, Some(3));
+        assert_eq!(item.mods[3].tier, Some(1));
+        assert_eq!(display_tier(1), "T1");
         assert_eq!(item.mods[3].text, "+76 to Evasion Rating");
         assert_eq!(item.mods[4].text, "+24 to maximum Energy Shield");
         assert_eq!(item.mods[5].values, vec![17.8]);
@@ -693,6 +718,7 @@ Reforges a rare item with new random modifiers
     #[test]
     fn parses_simple_rare_ring() {
         let item = parse_item(RARE_RING, &[]).unwrap();
+        assert!(item.mods.iter().all(|parsed_mod| parsed_mod.tier.is_none()));
         assert_eq!(item.base_type, "Gold Ring");
         assert_eq!(item.item_level, Some(45));
         assert_eq!(item.mods.len(), 3);

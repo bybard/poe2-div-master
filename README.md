@@ -11,7 +11,9 @@ This tool is **not affiliated with Grinding Gear Games**. It uses the trade webs
 - You tick the mods that matter, then press **Search**. Filter changes do not search by themselves.
 - One anonymous search against `https://pathofexile2.com/api/trade/search/poe2/{league}`, then one fetch of up to 10 cheapest listings.
 - Shows price, currency, and seller, plus a link to the same search on the trade site.
-- An eyeball button on each listing shows that item's stats next to the searched item.
+- An eyeball button on each listing lines up matched stats and marks yours better, worse, equal, or unable to judge.
+- Trade listings include mod tiers when the fetch payload has them. T1 is best. A copied item shows tiers only when the game text includes them.
+- The window grows and shrinks with the item, results, and comparison panel.
 - If only one listing matches, the overlay says how many listings matched and whether the filters were tight. One asking price is not treated as a typical value.
 - Obeys `X-Rate-Limit-*` headers and `Retry-After`. Shows remaining search budget and when a timeout is close. Does not retry 429 responses. Reuses an identical search for two minutes.
 - The window is translucent so it is less distracting over the game.

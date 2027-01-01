@@ -22,10 +22,10 @@ body {
   margin: 0;
   background: transparent;
   color: var(--text);
+  overflow: hidden;
 }
 
 #app {
-  min-height: 100vh;
   padding: 12px;
   display: flex;
   flex-direction: column;
@@ -156,19 +156,39 @@ kbd {
 }
 
 .compare {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
   margin: 6px 0 8px;
 }
 
-.compare ul {
-  margin: 6px 0 0;
-  padding-left: 16px;
+.compare-table {
+  margin-top: 6px;
 }
 
-.compare li {
-  margin: 0 0 4px;
+.compare-table td,
+.compare-table th {
+  vertical-align: top;
+  padding-right: 8px;
+}
+
+.verdict {
+  font-size: 12px;
+}
+
+.verdict-better {
+  color: #8fdf8f;
+}
+
+.verdict-worse {
+  color: #e0a15a;
+}
+
+.verdict-equal {
+  color: var(--text);
+}
+
+.verdict-mixed,
+.verdict-unknown,
+.verdict-unmatched {
+  color: var(--muted);
 }
 
 .item-name {
