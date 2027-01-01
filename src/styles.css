@@ -174,7 +174,27 @@ kbd {
 .compare-table td,
 .compare-table th {
   vertical-align: top;
-  padding-right: 8px;
+  padding: 4px 8px 4px 6px;
+}
+
+.compare-table tbody tr.compare-close {
+  background: rgba(108, 182, 255, 0.12);
+}
+
+.compare-table tbody tr.compare-stronger {
+  background: rgba(125, 206, 125, 0.12);
+}
+
+.compare-table tbody tr.compare-much_stronger {
+  background: rgba(61, 255, 106, 0.16);
+}
+
+.compare-table tbody tr.compare-weaker {
+  background: rgba(230, 211, 90, 0.12);
+}
+
+.compare-table tbody tr.compare-much_weaker {
+  background: rgba(255, 90, 90, 0.12);
 }
 
 .verdict {

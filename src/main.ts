@@ -577,7 +577,7 @@ function compareHtml(listing: ListingView): string {
       ? `<tr><td colspan="3">No stats returned for this listing.</td></tr>`
       : listing.rows
           .map(
-            (row) => `<tr>
+            (row) => `<tr class="${compareRowClass(row.result)}">
               <td>${escapeHtml(row.yours ?? "—")}${tierSuffix(row.yours_tier)}</td>
               <td>${escapeHtml(row.theirs ?? "—")}${tierSuffix(row.theirs_tier)}</td>
               <td class="verdict verdict-${escapeHtml(row.result)}">${escapeHtml(resultLabel(row.result))}</td>
@@ -598,6 +598,19 @@ function compareHtml(listing: ListingView): string {
 
 function tierSuffix(tier: string | null): string {
   return tier ? ` <span class="mod-kind">${escapeHtml(tier)}</span>` : "";
+}
+
+function compareRowClass(result: string): string {
+  switch (result) {
+    case "much_stronger":
+    case "stronger":
+    case "close":
+    case "weaker":
+    case "much_weaker":
+      return `compare-${result}`;
+    default:
+      return "";
+  }
 }
 
 function resultLabel(result: string): string {
