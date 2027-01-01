@@ -1,4 +1,5 @@
 mod capture;
+mod hotkey;
 mod parser;
 mod rate_limit;
 mod stats;
@@ -87,7 +88,7 @@ fn trade_error_text(err: TradeError) -> String {
     }
 }
 
-fn emit_capture(app: &AppHandle) {
+pub(crate) fn emit_capture(app: &AppHandle) {
     let state = app.state::<AppState>();
     let payload = match capture::capture_hovered_item() {
         Ok(text) => match parse_to_view(&state.trade, &text) {
@@ -122,7 +123,7 @@ pub fn run() {
                     if event.state() != ShortcutState::Pressed {
                         return;
                     }
-                    let expected = Shortcut::new(Some(Modifiers::CONTROL), Code::KeyD);
+                    let expected = Shortcut::new(Some(Modifiers::ALT), Code::KeyE);
                     if shortcut == &expected {
                         let handle = app.clone();
                         std::thread::spawn(move || emit_capture(&handle));
@@ -134,9 +135,19 @@ pub fn run() {
             trade: Arc::new(trade),
         })
         .setup(|app| {
-            #[cfg(desktop)]
+            #[cfg(windows)]
             {
-                let shortcut = Shortcut::new(Some(Modifiers::CONTROL), Code::KeyD);
+                // Games often block RegisterHotKey, so watch Alt+E with a low-level hook.
+                if let Err(error) = hotkey::install(app.handle().clone()) {
+                    eprintln!("{error}");
+                    let shortcut = Shortcut::new(Some(Modifiers::ALT), Code::KeyE);
+                    app.global_shortcut().register(shortcut)?;
+                }
+            }
+            #[cfg(all(desktop, not(windows)))]
+            {
+                hotkey::install(app.handle().clone())?;
+                let shortcut = Shortcut::new(Some(Modifiers::ALT), Code::KeyE);
                 app.global_shortcut().register(shortcut)?;
             }
             Ok(())

@@ -20,9 +20,9 @@ fn send_copy_once() -> Result<(), String> {
         use enigo::{Direction, Enigo, Key, Keyboard, Settings};
         let mut enigo = Enigo::new(&Settings::default())
             .map_err(|e| format!("Could not send Ctrl+C: {e}"))?;
-        // The hotkey is Ctrl+D, so release those keys before the single copy chord.
-        let _ = enigo.key(Key::Control, Direction::Release);
-        let _ = enigo.key(Key::Unicode('d'), Direction::Release);
+        // The hotkey is Alt+E, so release those keys before the single copy chord.
+        let _ = enigo.key(Key::Alt, Direction::Release);
+        let _ = enigo.key(Key::Unicode('e'), Direction::Release);
         thread::sleep(Duration::from_millis(30));
         enigo
             .key(Key::Control, Direction::Press)

@@ -7,7 +7,7 @@ This tool is **not affiliated with Grinding Gear Games**. It uses the trade webs
 ## What it does
 
 - One always-on-top window.
-- Default hotkey **Ctrl+D**: send one Ctrl+C, read the clipboard once, parse English item text, and show the item.
+- Default hotkey **Alt+E**: send one Ctrl+C, read the clipboard once, parse English item text, and show the item. The hotkey is registered so it works while Path of Exile 2 is focused, and the game does not receive E.
 - You tick the mods that matter, then press **Search**. Filter changes do not search by themselves.
 - One anonymous search against `https://pathofexile2.com/api/trade/search/poe2/{league}`, then one fetch of up to 10 cheapest listings.
 - Shows price, currency, and seller, plus a link to the same search on the trade site.
@@ -37,7 +37,7 @@ Build a Windows installer / executable:
 npm run tauri build
 ```
 
-The overlay reads the clipboard once per hotkey. You can also paste item text or use **Read clipboard once** if a copy fails.
+The overlay reads the clipboard once per hotkey. Restart the overlay after pulling this change so Alt+E is registered. You can also paste item text or use **Read clipboard once** if a copy fails.
 
 ## Tests
 

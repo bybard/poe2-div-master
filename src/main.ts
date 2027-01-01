@@ -187,7 +187,7 @@ function render() {
           </select>
         </label>
       </div>
-      <p class="hint">Hover an item in game and press <kbd>Ctrl</kbd>+<kbd>D</kbd>. This sends one Ctrl+C and reads the clipboard once.</p>
+      <p class="hint">Hover an item in game and press <kbd>Alt</kbd>+<kbd>E</kbd>. This sends one Ctrl+C and reads the clipboard once.</p>
     </header>
 
     <section class="status ${waitSeconds > 0 ? "wait" : ""}">${escapeHtml(statusText)}</section>
@@ -337,7 +337,7 @@ async function boot() {
     leagues = init.leagues;
     league = init.default_league;
     statusText = init.catalog_ready
-      ? "Ready. Hover an item and press Ctrl+D."
+      ? "Ready. Hover an item and press Alt+E."
       : `Catalog load failed: ${init.catalog_error ?? "unknown error"}. Parsing still works; stat matching may be limited.`;
   } catch (err) {
     statusText = `Startup failed: ${String(err)}`;
