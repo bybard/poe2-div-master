@@ -62,10 +62,24 @@ src-tauri\target\debug\poe2-div-master.exe
 
 The debug exe loads the Vite server at `http://localhost:1420`. Do not use `npm run tauri dev` for this debug overlay run.
 
-Build a Windows installer / executable:
+Show every make command:
 
 ```powershell
-npm run tauri build
+make help
+```
+
+Build a Windows release executable without publishing:
+
+```powershell
+make build
+```
+
+That runs `npm run tauri build` and writes `src-tauri\target\release\poe2-div-master.exe`.
+
+Publish a GitHub release from the Windows checkout. Needs `gh` logged in. This builds, copies the exe to `Bards-Div-Master.exe`, and creates release `v0.1.1`. It refuses if `VERSION` is missing or that release already exists. It does not commit the exe and does not replace an existing release.
+
+```powershell
+make release VERSION=0.1.1
 ```
 
 The overlay reads the clipboard once per hotkey. Restart the overlay after pulling this change so Alt+E is registered. Alt+E is the capture path.
