@@ -1,4 +1,7 @@
-use crate::parser::{default_min, default_selected, ParsedItem, Rarity};
+use crate::parser::{
+    default_min, default_selected, item_total, total_key_from_label, total_sort_key, ItemTotal,
+    ParsedItem, Rarity,
+};
 use crate::rate_limit::{headers_to_map, RateLimitWait, RateLimiter, SearchBudget};
 use crate::stats::{base_types, ItemCatalog, StatCatalog, StatIndex};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -50,6 +53,8 @@ pub struct ItemView {
     pub sockets: Option<String>,
     pub corrupted: bool,
     pub unidentified: bool,
+    #[serde(default)]
+    pub totals: Vec<ItemTotal>,
     pub mods: Vec<ModView>,
 }
 
@@ -86,6 +91,8 @@ pub struct CompareRow {
     pub yours_tier: Option<String>,
     pub theirs_tier: Option<String>,
     pub result: String,
+    #[serde(default)]
+    pub group: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -97,7 +104,10 @@ pub struct ListingView {
     pub item_name: String,
     pub listing_url: String,
     pub item_level: Option<u32>,
+    pub listed_at: Option<String>,
+    pub age: String,
     pub stats: Vec<ListingStat>,
+    pub totals: Vec<ItemTotal>,
     pub verdict: String,
     pub verdict_kind: String,
     pub rows: Vec<CompareRow>,
@@ -235,6 +245,7 @@ impl TradeClient {
             sockets: item.sockets.clone(),
             corrupted: item.corrupted,
             unidentified: item.unidentified,
+            totals: item.totals.clone(),
             mods,
         }
     }
@@ -496,11 +507,18 @@ impl TradeClient {
                     .and_then(|l| l.account.as_ref())
                     .and_then(|a| a.name.clone())
                     .unwrap_or_else(|| "Unknown seller".into());
+                let listed_at = entry
+                    .listing
+                    .as_ref()
+                    .and_then(|listing| listing.indexed.clone())
+                    .filter(|value| !value.trim().is_empty());
                 ListingView {
                     amount: price.and_then(|p| p.amount),
                     currency_label: currency_label(currency.as_deref()),
                     currency,
                     seller: seller.clone(),
+                    listed_at: listed_at.clone(),
+                    age: listing_age_label(listed_at.as_deref(), unix_now()),
                     item_name: entry
                         .item
                         .as_ref()
@@ -519,13 +537,15 @@ impl TradeClient {
                     listing_url: listing_page_url(&request.league, search_id, query, &seller),
                     item_level: entry.item.as_ref().and_then(|item| item.ilvl),
                     stats: entry.item.as_ref().map(listing_stats).unwrap_or_default(),
+                    totals: entry.item.as_ref().map(listing_totals).unwrap_or_default(),
                     verdict: String::new(),
                     verdict_kind: String::new(),
                     rows: Vec::new(),
                 }
             })
             .map(|mut listing| {
-                let (verdict, verdict_kind, rows) = compare_listing(&request.item, &listing.stats);
+                let (verdict, verdict_kind, rows) =
+                    compare_listing(&request.item, &listing.stats, &listing.totals);
                 listing.verdict = verdict;
                 listing.verdict_kind = verdict_kind;
                 listing.rows = rows;
@@ -754,6 +774,74 @@ fn encode_trade_query(query: &Value) -> Option<String> {
     Some(URL_SAFE_NO_PAD.encode(compressed))
 }
 
+fn listing_totals(item: &FetchItem) -> Vec<ItemTotal> {
+    let mut totals = Vec::new();
+    if let Some(properties) = item.properties.as_deref() {
+        for property in properties {
+            let Some(name) = property.name.as_deref() else {
+                continue;
+            };
+            let label = clean_mod_text(name);
+            let Some(key) = total_key_from_label(&label) else {
+                continue;
+            };
+            let Some(display) = property
+                .values
+                .as_ref()
+                .and_then(|values| values.first())
+                .and_then(|pair| pair.first())
+                .and_then(json_display)
+            else {
+                continue;
+            };
+            if let Some(total) = item_total(key, display) {
+                upsert_total(&mut totals, total);
+            }
+        }
+    }
+    if let Some(extended) = item.extended.as_ref() {
+        override_extended_total(&mut totals, "armour", extended.ar);
+        override_extended_total(&mut totals, "evasion", extended.ev);
+        override_extended_total(&mut totals, "energy_shield", extended.es);
+        override_extended_total(&mut totals, "ward", extended.ward);
+    }
+    totals.sort_by_key(|total| total_sort_key(&total.key));
+    totals
+}
+
+fn json_display(value: &Value) -> Option<String> {
+    match value {
+        Value::String(text) if !text.trim().is_empty() => Some(text.clone()),
+        Value::Number(number) => Some(number.to_string()),
+        _ => None,
+    }
+}
+
+fn upsert_total(totals: &mut Vec<ItemTotal>, total: ItemTotal) {
+    if let Some(existing) = totals.iter_mut().find(|entry| entry.key == total.key) {
+        *existing = total;
+    } else {
+        totals.push(total);
+    }
+}
+
+fn override_extended_total(totals: &mut Vec<ItemTotal>, key: &str, value: Option<f64>) {
+    let Some(value) = value else {
+        return;
+    };
+    if let Some(total) = item_total(key, format_total_number(value)) {
+        upsert_total(totals, total);
+    }
+}
+
+fn format_total_number(value: f64) -> String {
+    if value.fract() == 0.0 {
+        format!("{}", value as i64)
+    } else {
+        value.to_string()
+    }
+}
+
 fn listing_stats(item: &FetchItem) -> Vec<ListingStat> {
     let mut stats = Vec::new();
     push_stats(&mut stats, "implicit", item.implicit_mods.as_deref());
@@ -852,6 +940,7 @@ struct FetchEntry {
 
 #[derive(Debug, Deserialize)]
 struct FetchListing {
+    indexed: Option<String>,
     price: Option<FetchPrice>,
     account: Option<FetchAccount>,
 }
@@ -873,6 +962,8 @@ struct FetchItem {
     #[serde(rename = "typeLine")]
     type_line: Option<String>,
     ilvl: Option<u32>,
+    properties: Option<Vec<FetchProperty>>,
+    extended: Option<FetchExtended>,
     #[serde(rename = "implicitMods")]
     implicit_mods: Option<Vec<FetchMod>>,
     #[serde(rename = "explicitMods")]
@@ -887,6 +978,20 @@ struct FetchItem {
     crafted_mods: Option<Vec<FetchMod>>,
     #[serde(rename = "desecratedMods")]
     desecrated_mods: Option<Vec<FetchMod>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct FetchProperty {
+    name: Option<String>,
+    values: Option<Vec<Vec<Value>>>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct FetchExtended {
+    ar: Option<f64>,
+    ev: Option<f64>,
+    es: Option<f64>,
+    ward: Option<f64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -981,9 +1086,13 @@ fn display_trade_tier(raw: &str) -> Option<String> {
     Some(crate::parser::display_tier(tier))
 }
 
-fn compare_listing(item: &ItemView, stats: &[ListingStat]) -> (String, String, Vec<CompareRow>) {
+fn compare_listing(
+    item: &ItemView,
+    stats: &[ListingStat],
+    listing_totals: &[ItemTotal],
+) -> (String, String, Vec<CompareRow>) {
     let mut used = vec![false; stats.len()];
-    let mut rows = Vec::new();
+    let mut rows = compare_totals(&item.totals, listing_totals);
     let mut judged = Vec::new();
 
     for parsed in &item.mods {
@@ -1004,6 +1113,7 @@ fn compare_listing(item: &ItemView, stats: &[ListingStat]) -> (String, String, V
                 yours_tier: parsed.tier.clone(),
                 theirs_tier: stat.tier.clone(),
                 result,
+                group: "mod".into(),
             });
         } else {
             rows.push(CompareRow {
@@ -1013,6 +1123,7 @@ fn compare_listing(item: &ItemView, stats: &[ListingStat]) -> (String, String, V
                 yours_tier: parsed.tier.clone(),
                 theirs_tier: None,
                 result: "unmatched".into(),
+                group: "mod".into(),
             });
         }
     }
@@ -1028,12 +1139,63 @@ fn compare_listing(item: &ItemView, stats: &[ListingStat]) -> (String, String, V
             yours_tier: None,
             theirs_tier: stat.tier.clone(),
             result: "unmatched".into(),
+            group: "mod".into(),
         });
     }
 
-    rows.sort_by_key(compare_row_group);
+    rows.sort_by_key(|row| {
+        if row.group == "total" {
+            (0, total_sort_key_from_label(&row.label), 0)
+        } else {
+            (1, 0, compare_row_group(row))
+        }
+    });
     let (verdict, kind) = listing_verdict(&judged);
     (verdict, kind, rows)
+}
+
+fn compare_totals(yours: &[ItemTotal], theirs: &[ItemTotal]) -> Vec<CompareRow> {
+    let mut keys: Vec<String> = yours
+        .iter()
+        .chain(theirs.iter())
+        .map(|total| total.key.clone())
+        .collect();
+    keys.sort_by_key(|key| total_sort_key(key));
+    keys.dedup();
+    keys.into_iter()
+        .filter_map(|key| {
+            let yours_total = yours.iter().find(|total| total.key == key);
+            let theirs_total = theirs.iter().find(|total| total.key == key);
+            if yours_total.is_none() && theirs_total.is_none() {
+                return None;
+            }
+            let label = yours_total
+                .or(theirs_total)
+                .map(|total| total.label.clone())
+                .unwrap_or_else(|| key.clone());
+            let result = match (yours_total, theirs_total) {
+                (Some(your_total), Some(their_total)) => {
+                    compare_rolls(&label, &your_total.values, &their_total.values)
+                }
+                _ => "unmatched".into(),
+            };
+            Some(CompareRow {
+                label,
+                yours: yours_total.map(|total| total.display.clone()),
+                theirs: theirs_total.map(|total| total.display.clone()),
+                yours_tier: None,
+                theirs_tier: None,
+                result,
+                group: "total".into(),
+            })
+        })
+        .collect()
+}
+
+fn total_sort_key_from_label(label: &str) -> u8 {
+    total_key_from_label(label)
+        .map(total_sort_key)
+        .unwrap_or(16)
 }
 
 fn compare_row_group(row: &CompareRow) -> u8 {
@@ -1116,8 +1278,100 @@ fn combine_bands(bands: &[&str]) -> String {
     }
 }
 
+fn listing_age_label(indexed: Option<&str>, now_unix: i64) -> String {
+    let Some(raw) = indexed.map(str::trim).filter(|value| !value.is_empty()) else {
+        return "No timestamp".into();
+    };
+    let Some(then) = parse_rfc3339_utc(raw) else {
+        return "Unreadable timestamp".into();
+    };
+    format_age(now_unix.saturating_sub(then).max(0) as u64)
+}
+
+fn format_age(seconds: u64) -> String {
+    if seconds < 60 {
+        "<1m".into()
+    } else if seconds < 3600 {
+        format!("{}m", seconds / 60)
+    } else if seconds < 86400 {
+        format!("{}h", seconds / 3600)
+    } else {
+        format!("{}d", seconds / 86400)
+    }
+}
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+fn parse_rfc3339_utc(raw: &str) -> Option<i64> {
+    let raw = raw.trim();
+    let (datetime, offset_seconds) = if let Some(body) = raw.strip_suffix('Z') {
+        (body, 0)
+    } else if let Some(index) = raw.rfind(['+', '-']).filter(|index| *index >= 19) {
+        let (body, offset) = raw.split_at(index);
+        (body, parse_offset(offset)?)
+    } else {
+        return None;
+    };
+    let (date, time) = datetime.split_once('T')?;
+    let mut date_parts = date.split('-');
+    let year: i32 = date_parts.next()?.parse().ok()?;
+    let month: u32 = date_parts.next()?.parse().ok()?;
+    let day: u32 = date_parts.next()?.parse().ok()?;
+    if date_parts.next().is_some() {
+        return None;
+    }
+    let time = time.split('.').next()?;
+    let mut time_parts = time.split(':');
+    let hour: u32 = time_parts.next()?.parse().ok()?;
+    let minute: u32 = time_parts.next()?.parse().ok()?;
+    let second: u32 = time_parts.next()?.parse().ok()?;
+    if time_parts.next().is_some() || month == 0 || month > 12 || day == 0 || day > 31 {
+        return None;
+    }
+    if hour > 23 || minute > 59 || second > 60 {
+        return None;
+    }
+    let days = days_from_civil(year, month, day)?;
+    Some(
+        days * 86400 + i64::from(hour) * 3600 + i64::from(minute) * 60 + i64::from(second)
+            - offset_seconds,
+    )
+}
+
+fn parse_offset(raw: &str) -> Option<i64> {
+    let sign = if raw.starts_with('+') {
+        1
+    } else if raw.starts_with('-') {
+        -1
+    } else {
+        return None;
+    };
+    let mut parts = raw[1..].split(':');
+    let hours: i64 = parts.next()?.parse().ok()?;
+    let minutes: i64 = parts.next().unwrap_or("0").parse().ok()?;
+    Some(sign * (hours * 3600 + minutes * 60))
+}
+
+fn days_from_civil(year: i32, month: u32, day: u32) -> Option<i64> {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = if year >= 0 { year } else { year - 399 } / 400;
+    let yoe = (year - era * 400) as u32;
+    let month_index = if month > 2 { month - 3 } else { month + 9 };
+    let doy = (153 * month_index + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    Some(i64::from(era) * 146097 + i64::from(doe) - 719468)
+}
+
 fn lower_roll_is_better(text: &str) -> bool {
     let text = text.to_ascii_lowercase();
+    if text.contains("reload time") {
+        return true;
+    }
     let increased = text.contains("increased") || text.contains(" more ");
     let reduced = text.contains("reduced") || text.contains(" less ");
     let drawback_cost = text.contains("attribute requirement")
@@ -1185,6 +1439,7 @@ mod tests {
             sockets: None,
             corrupted: false,
             unidentified: false,
+            totals: vec![],
             mods: vec![],
         };
         let query = build_query(&SearchRequest {
@@ -1211,6 +1466,7 @@ mod tests {
             sockets: None,
             corrupted: false,
             unidentified: false,
+            totals: vec![],
             mods: vec![ModView {
                 index: 0,
                 text: "+15 to maximum Life".into(),
@@ -1262,6 +1518,7 @@ mod tests {
             sockets: None,
             corrupted: false,
             unidentified: false,
+            totals: vec![],
             mods: vec![ModView {
                 index: 0,
                 text: "+15 to maximum Life".into(),
@@ -1413,6 +1670,7 @@ mod tests {
             sockets: None,
             corrupted: false,
             unidentified: false,
+            totals: vec![],
             mods: vec![
                 ModView {
                     index: 0,
@@ -1456,7 +1714,7 @@ mod tests {
                 tier: Some("T4".into()),
             },
         ];
-        let (verdict, kind, rows) = compare_listing(&item, &cheaper);
+        let (verdict, kind, rows) = compare_listing(&item, &cheaper, &[]);
         assert_eq!(kind, "stronger");
         assert_eq!(verdict, "Stronger");
         assert_eq!(rows[0].result, "stronger");
@@ -1469,7 +1727,7 @@ mod tests {
             template: "#% increased movement speed".into(),
             tier: None,
         }];
-        let (_, missing_kind, missing_rows) = compare_listing(&item, &missing);
+        let (_, missing_kind, missing_rows) = compare_listing(&item, &missing, &[]);
         assert_eq!(missing_kind, "stronger");
         assert_eq!(missing_rows[1].result, "unmatched");
     }
@@ -1506,6 +1764,7 @@ mod tests {
             sockets: None,
             corrupted: false,
             unidentified: false,
+            totals: vec![],
             mods,
         }
     }
@@ -1573,7 +1832,7 @@ mod tests {
             ),
             sample_stat("+12 to Dexterity", vec![12.0], "# to dexterity"),
         ];
-        let (verdict, kind, rows) = compare_listing(&item, &listing);
+        let (verdict, kind, rows) = compare_listing(&item, &listing, &[]);
         assert_eq!(kind, "mixed");
         assert_eq!(verdict, "Mixed");
         assert_eq!(rows[0].result, "stronger");
@@ -1618,7 +1877,7 @@ mod tests {
             sample_stat("+12 to Dexterity", vec![12.0], "# to dexterity"),
             sample_stat("+28 to maximum Life", vec![28.0], "# to maximum life"),
         ];
-        let (_, _, rows) = compare_listing(&item, &listing);
+        let (_, _, rows) = compare_listing(&item, &listing, &[]);
         assert_eq!(rows.len(), 4);
         assert_eq!(
             rows[0].yours.as_deref(),
@@ -1726,7 +1985,7 @@ mod tests {
             vec![30.0],
             "#% reduced maximum life",
         )];
-        let (verdict, kind, rows) = compare_listing(&item, &listing);
+        let (verdict, kind, rows) = compare_listing(&item, &listing, &[]);
         assert_eq!(rows[0].result, "stronger");
         assert_eq!(kind, "stronger");
         assert_eq!(verdict, "Stronger");
@@ -1749,7 +2008,7 @@ mod tests {
             sample_stat("+30 to maximum Life", vec![30.0], "# to maximum life"),
             sample_stat("Cannot be Frozen", vec![], "cannot be frozen"),
         ];
-        let (verdict, kind, rows) = compare_listing(&item, &listing);
+        let (verdict, kind, rows) = compare_listing(&item, &listing, &[]);
         assert_eq!(rows[1].result, "unknown");
         assert_eq!(kind, "close");
         assert_eq!(verdict, "Close");
@@ -1832,5 +2091,135 @@ mod tests {
             .collect();
         assert_eq!(first, (0..10).map(|n| n.to_string()).collect::<Vec<_>>());
         assert_eq!(second, (10..20).map(|n| n.to_string()).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn listing_age_uses_indexed_timestamp() {
+        let now = parse_rfc3339_utc("2027-01-02T07:10:01Z").unwrap();
+        assert_eq!(listing_age_label(Some("2027-01-02T04:10:01Z"), now), "3h");
+        assert_eq!(listing_age_label(Some("2026-12-31T07:10:01Z"), now), "2d");
+        assert_eq!(listing_age_label(None, now), "No timestamp");
+        assert_eq!(listing_age_label(Some(""), now), "No timestamp");
+        assert_eq!(
+            listing_age_label(Some("not-a-date"), now),
+            "Unreadable timestamp"
+        );
+        assert_eq!(listing_age_label(Some("2027-01-02T07:09:40Z"), now), "<1m");
+        assert_eq!(listing_age_label(Some("2027-01-02T06:40:01Z"), now), "30m");
+    }
+
+    #[test]
+    fn fetch_payload_reads_indexed_and_item_totals() {
+        let raw = r#"{
+            "result": [{
+                "listing": {
+                    "indexed": "2026-12-30T18:01:01Z",
+                    "price": { "type": "~b/o", "amount": 1, "currency": "alch" },
+                    "account": { "name": "Seller#1" }
+                },
+                "item": {
+                    "name": "Oblivion Span",
+                    "typeLine": "Charmed Shoes",
+                    "ilvl": 71,
+                    "properties": [
+                        {"name": "Boots", "values": [], "displayMode": 0, "type": 109},
+                        {"name": "[Evasion|Evasion Rating]", "values": [["128", 0]], "displayMode": 0, "type": 17},
+                        {"name": "[EnergyShield|Energy Shield]", "values": [["39", 0]], "displayMode": 0, "type": 18}
+                    ],
+                    "extended": {"ev": 154, "ev_aug": true, "es": 47, "es_aug": true, "hashes": {}}
+                }
+            }]
+        }"#;
+        let payload: FetchResponse = serde_json::from_str(raw).unwrap();
+        let entry = payload.result[0].as_ref().unwrap();
+        assert_eq!(
+            entry.listing.as_ref().unwrap().indexed.as_deref(),
+            Some("2026-12-30T18:01:01Z")
+        );
+        let totals = listing_totals(entry.item.as_ref().unwrap());
+        assert_eq!(
+            totals
+                .iter()
+                .map(|total| (total.key.as_str(), total.display.as_str()))
+                .collect::<Vec<_>>(),
+            vec![("evasion", "154"), ("energy_shield", "47")]
+        );
+    }
+
+    #[test]
+    fn fetch_payload_without_timestamp_or_totals_stays_empty() {
+        let raw = r#"{
+            "listing": { "account": { "name": "Seller#1" } },
+            "item": { "name": "Sol Loop", "typeLine": "Gold Ring", "properties": [{"name": "Ring", "values": []}] }
+        }"#;
+        let entry: FetchEntry = serde_json::from_str(raw).unwrap();
+        assert!(entry.listing.as_ref().unwrap().indexed.is_none());
+        assert!(listing_totals(entry.item.as_ref().unwrap()).is_empty());
+        assert_eq!(listing_age_label(None, 0), "No timestamp");
+    }
+
+    #[test]
+    fn listing_weapon_totals_keep_damage_ranges() {
+        let raw = r#"{
+            "name": "Horror Edge",
+            "typeLine": "Soaring Spear",
+            "properties": [
+                {"name": "[Spear]", "values": []},
+                {"name": "[Physical] Damage", "values": [["47-87", 1]]},
+                {"name": "[Critical|Critical Hit] Chance", "values": [["6.45%", 1]]},
+                {"name": "Attacks per Second", "values": [["1.60", 0]]}
+            ],
+            "extended": {"dps": 128, "pdps": 128, "edps": 0}
+        }"#;
+        let item: FetchItem = serde_json::from_str(raw).unwrap();
+        let totals = listing_totals(&item);
+        assert_eq!(
+            totals
+                .iter()
+                .map(|total| (
+                    total.key.as_str(),
+                    total.display.as_str(),
+                    total.values.clone()
+                ))
+                .collect::<Vec<_>>(),
+            vec![
+                ("physical_damage", "47-87", vec![47.0, 87.0]),
+                ("critical_hit_chance", "6.45%", vec![6.45]),
+                ("attacks_per_second", "1.60", vec![1.60]),
+            ]
+        );
+    }
+
+    #[test]
+    fn compare_totals_color_both_sides_and_keep_one_sided_values() {
+        let mut item = sample_item(vec![]);
+        item.totals = vec![
+            item_total("evasion", "245").unwrap(),
+            item_total("energy_shield", "76").unwrap(),
+        ];
+        let listing_totals = vec![
+            item_total("evasion", "154").unwrap(),
+            item_total("spirit", "100").unwrap(),
+        ];
+        let (_, _, rows) = compare_listing(&item, &[], &listing_totals);
+        assert_eq!(rows[0].group, "total");
+        assert_eq!(rows[0].label, "Evasion Rating");
+        assert_eq!(rows[0].yours.as_deref(), Some("245"));
+        assert_eq!(rows[0].theirs.as_deref(), Some("154"));
+        assert_eq!(rows[0].result, "stronger");
+        assert_eq!(rows[1].label, "Energy Shield");
+        assert_eq!(rows[1].yours.as_deref(), Some("76"));
+        assert!(rows[1].theirs.is_none());
+        assert_eq!(rows[1].result, "unmatched");
+        assert_eq!(rows[2].label, "Spirit");
+        assert!(rows[2].yours.is_none());
+        assert_eq!(rows[2].theirs.as_deref(), Some("100"));
+        assert_eq!(rows[2].result, "unmatched");
+    }
+
+    #[test]
+    fn reload_time_treats_a_lower_total_as_better() {
+        assert!(lower_roll_is_better("Reload Time"));
+        assert_eq!(compare_rolls("Reload Time", &[0.8], &[1.1]), "stronger");
     }
 }

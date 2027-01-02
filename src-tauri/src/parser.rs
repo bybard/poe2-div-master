@@ -37,6 +37,14 @@ pub struct ParsedMod {
     pub tier: Option<u8>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ItemTotal {
+    pub key: String,
+    pub label: String,
+    pub display: String,
+    pub values: Vec<f64>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ParsedItem {
     pub item_class: String,
@@ -48,6 +56,7 @@ pub struct ParsedItem {
     pub sockets: Option<String>,
     pub corrupted: bool,
     pub unidentified: bool,
+    pub totals: Vec<ItemTotal>,
     pub mods: Vec<ParsedMod>,
 }
 
@@ -88,8 +97,10 @@ fn number_re() -> &'static Regex {
 fn tag_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r"\s*\((implicit|enchant|rune|crafted|fractured|desecrated|mutated|scourge)\)\s*$")
-            .unwrap()
+        Regex::new(
+            r"\s*\((implicit|enchant|rune|crafted|fractured|desecrated|mutated|scourge)\)\s*$",
+        )
+        .unwrap()
     })
 }
 
@@ -126,7 +137,10 @@ pub fn parse_item(text: &str, known_bases: &[String]) -> Result<ParsedItem, Pars
 
     let item_class = header_lines
         .iter()
-        .find_map(|line| line.strip_prefix("Item Class:").map(|v| v.trim().to_string()))
+        .find_map(|line| {
+            line.strip_prefix("Item Class:")
+                .map(|v| v.trim().to_string())
+        })
         .ok_or_else(|| ParseError::new("Item text is missing Item Class."))?;
 
     let rarity_raw = header_lines
@@ -166,6 +180,7 @@ pub fn parse_item(text: &str, known_bases: &[String]) -> Result<ParsedItem, Pars
     let mut sockets = None;
     let mut corrupted = false;
     let mut unidentified = false;
+    let mut totals = Vec::new();
     let mut mods = Vec::new();
     let mut pending_kind: Option<ModKind> = None;
     let mut pending_tier: Option<u8> = None;
@@ -217,6 +232,10 @@ pub fn parse_item(text: &str, known_bases: &[String]) -> Result<ParsedItem, Pars
                 pending_tier = tier_from_header(line);
                 continue;
             }
+            if let Some(total) = parse_total_line(line) {
+                totals.push(total);
+                continue;
+            }
             if is_property_line(line) {
                 continue;
             }
@@ -238,6 +257,7 @@ pub fn parse_item(text: &str, known_bases: &[String]) -> Result<ParsedItem, Pars
         sockets,
         corrupted,
         unidentified,
+        totals,
         mods,
     })
 }
@@ -325,8 +345,11 @@ fn is_property_line(line: &str) -> bool {
         "Evasion Rating:",
         "Energy Shield:",
         "Ward:",
+        "Runic Ward:",
         "Block:",
         "Chance to Block:",
+        "Block chance:",
+        "Block Chance:",
         "Physical Damage:",
         "Elemental Damage:",
         "Fire Damage:",
@@ -372,8 +395,113 @@ pub fn display_tier(tier: u8) -> String {
     format!("T{tier}")
 }
 
-fn parse_mod_line(line: &str, pending_kind: Option<ModKind>, pending_tier: Option<u8>) -> Option<ParsedMod> {
-    if line.starts_with('{') || line.starts_with('(') && line.ends_with(')') && !line.contains(' ') {
+pub fn total_key_from_label(label: &str) -> Option<&'static str> {
+    match label.trim().to_ascii_lowercase().as_str() {
+        "armour" => Some("armour"),
+        "evasion rating" | "evasion" => Some("evasion"),
+        "energy shield" => Some("energy_shield"),
+        "ward" | "runic ward" => Some("ward"),
+        "block" | "chance to block" | "block chance" => Some("block"),
+        "physical damage" => Some("physical_damage"),
+        "elemental damage" => Some("elemental_damage"),
+        "fire damage" => Some("fire_damage"),
+        "cold damage" => Some("cold_damage"),
+        "lightning damage" => Some("lightning_damage"),
+        "chaos damage" => Some("chaos_damage"),
+        "critical hit chance" | "critical chance" => Some("critical_hit_chance"),
+        "attacks per second" => Some("attacks_per_second"),
+        "weapon range" => Some("weapon_range"),
+        "reload time" => Some("reload_time"),
+        "spirit" => Some("spirit"),
+        _ => None,
+    }
+}
+
+pub fn total_label(key: &str) -> &'static str {
+    match key {
+        "armour" => "Armour",
+        "evasion" => "Evasion Rating",
+        "energy_shield" => "Energy Shield",
+        "ward" => "Ward",
+        "block" => "Block",
+        "physical_damage" => "Physical Damage",
+        "elemental_damage" => "Elemental Damage",
+        "fire_damage" => "Fire Damage",
+        "cold_damage" => "Cold Damage",
+        "lightning_damage" => "Lightning Damage",
+        "chaos_damage" => "Chaos Damage",
+        "critical_hit_chance" => "Critical Hit Chance",
+        "attacks_per_second" => "Attacks per Second",
+        "weapon_range" => "Weapon Range",
+        "reload_time" => "Reload Time",
+        "spirit" => "Spirit",
+        _ => "Total",
+    }
+}
+
+pub fn total_sort_key(key: &str) -> u8 {
+    match key {
+        "armour" => 0,
+        "evasion" => 1,
+        "energy_shield" => 2,
+        "ward" => 3,
+        "block" => 4,
+        "physical_damage" => 5,
+        "elemental_damage" => 6,
+        "fire_damage" => 7,
+        "cold_damage" => 8,
+        "lightning_damage" => 9,
+        "chaos_damage" => 10,
+        "critical_hit_chance" => 11,
+        "attacks_per_second" => 12,
+        "weapon_range" => 13,
+        "reload_time" => 14,
+        "spirit" => 15,
+        _ => 16,
+    }
+}
+
+pub fn item_total(key: &str, display: impl Into<String>) -> Option<ItemTotal> {
+    let display = clean_total_display(&display.into());
+    let values = extract_total_values(&display);
+    if values.is_empty() {
+        return None;
+    }
+    Some(ItemTotal {
+        key: key.to_string(),
+        label: total_label(key).to_string(),
+        display,
+        values,
+    })
+}
+
+fn parse_total_line(line: &str) -> Option<ItemTotal> {
+    let (label, rest) = line.split_once(':')?;
+    let key = total_key_from_label(label)?;
+    item_total(key, rest)
+}
+
+fn extract_total_values(display: &str) -> Vec<f64> {
+    // Damage ranges use a hyphen, which extract_values would otherwise treat as a minus sign.
+    extract_values(&display.replace('-', " "))
+}
+
+fn clean_total_display(raw: &str) -> String {
+    let mut display = raw.trim().to_string();
+    let lower = display.to_ascii_lowercase();
+    if let Some(stripped) = lower.strip_suffix("(augmented)") {
+        display = display[..stripped.len()].trim().to_string();
+    }
+    display
+}
+
+fn parse_mod_line(
+    line: &str,
+    pending_kind: Option<ModKind>,
+    pending_tier: Option<u8>,
+) -> Option<ParsedMod> {
+    if line.starts_with('{') || line.starts_with('(') && line.ends_with(')') && !line.contains(' ')
+    {
         return None;
     }
     if line.starts_with("Grants Skill:") {
@@ -477,7 +605,11 @@ pub fn default_selected(item: &ParsedItem, parsed_mod: &ParsedMod) -> bool {
     }
     matches!(
         parsed_mod.kind,
-        ModKind::Explicit | ModKind::Fractured | ModKind::Crafted | ModKind::Desecrated | ModKind::Unique
+        ModKind::Explicit
+            | ModKind::Fractured
+            | ModKind::Crafted
+            | ModKind::Desecrated
+            | ModKind::Unique
     )
 }
 
@@ -642,6 +774,20 @@ Reforges a rare item with new random modifiers
         assert_eq!(item.base_type, "Charmed Shoes");
         assert_eq!(item.item_level, Some(71));
         assert_eq!(item.quality, Some(20));
+        assert_eq!(
+            item.totals
+                .iter()
+                .map(|total| (
+                    total.key.as_str(),
+                    total.display.as_str(),
+                    total.values.clone()
+                ))
+                .collect::<Vec<_>>(),
+            vec![
+                ("evasion", "245", vec![245.0]),
+                ("energy_shield", "76", vec![76.0]),
+            ]
+        );
         assert_eq!(item.mods.len(), 8);
         assert_eq!(item.mods[0].kind, ModKind::Rune);
         assert_eq!(item.mods[0].text, "+18% to Fire Resistance");
@@ -663,9 +809,25 @@ Reforges a rare item with new random modifiers
         assert_eq!(item.name, "Doom Edge");
         assert_eq!(item.base_type, "Soaring Spear");
         assert_eq!(item.item_level, Some(82));
+        assert_eq!(
+            item.totals
+                .iter()
+                .map(|total| (total.key.as_str(), total.display.as_str()))
+                .collect::<Vec<_>>(),
+            vec![
+                ("physical_damage", "35-65"),
+                ("critical_hit_chance", "5.00%"),
+                ("attacks_per_second", "2.82"),
+            ]
+        );
+        assert_eq!(item.totals[0].values, vec![35.0, 65.0]);
         assert!(item.corrupted);
         assert_eq!(item.sockets.as_deref(), Some("S S"));
-        let kinds: Vec<_> = item.mods.iter().map(|m| (m.kind, m.text.as_str())).collect();
+        let kinds: Vec<_> = item
+            .mods
+            .iter()
+            .map(|m| (m.kind, m.text.as_str()))
+            .collect();
         assert!(kinds.contains(&(ModKind::Enchant, "14% increased Attack Speed")));
         assert!(kinds.contains(&(ModKind::Rune, "6% increased Attack Speed")));
         assert!(kinds
@@ -688,6 +850,18 @@ Reforges a rare item with new random modifiers
         assert_eq!(item.rarity, Rarity::Magic);
         assert_eq!(item.name, "Crackling Saw Blade of Conflict");
         assert_eq!(item.base_type, "Saw Blade");
+        assert_eq!(
+            item.totals
+                .iter()
+                .map(|total| (total.key.as_str(), total.display.as_str()))
+                .collect::<Vec<_>>(),
+            vec![
+                ("physical_damage", "49-73"),
+                ("lightning_damage", "2-54"),
+                ("critical_hit_chance", "5.00%"),
+                ("attacks_per_second", "1.15"),
+            ]
+        );
         assert_eq!(item.mods[0].kind, ModKind::Implicit);
         assert_eq!(
             item.mods[0].text,
@@ -704,11 +878,12 @@ Reforges a rare item with new random modifiers
         assert_eq!(item.rarity, Rarity::Unique);
         assert_eq!(item.name, "Abyssus");
         assert_eq!(item.base_type, "Goliath Greathelm");
+        assert_eq!(item.totals.len(), 1);
+        assert_eq!(item.totals[0].key, "armour");
+        assert_eq!(item.totals[0].display, "1157");
+        assert_eq!(item.totals[0].values, vec![1157.0]);
         assert!(item.mods.iter().all(|m| m.kind == ModKind::Unique));
-        assert!(item
-            .mods
-            .iter()
-            .any(|m| m.text == "295% increased Armour"));
+        assert!(item.mods.iter().any(|m| m.text == "295% increased Armour"));
         assert!(!item
             .mods
             .iter()
@@ -721,6 +896,7 @@ Reforges a rare item with new random modifiers
         assert!(item.mods.iter().all(|parsed_mod| parsed_mod.tier.is_none()));
         assert_eq!(item.base_type, "Gold Ring");
         assert_eq!(item.item_level, Some(45));
+        assert!(item.totals.is_empty());
         assert_eq!(item.mods.len(), 3);
         assert_eq!(item.mods[0].values, vec![15.0]);
         assert!(default_selected(&item, &item.mods[0]));
@@ -734,13 +910,50 @@ Reforges a rare item with new random modifiers
         assert_eq!(item.rarity, Rarity::Currency);
         assert_eq!(item.name, "Chaos Orb");
         assert_eq!(item.base_type, "Chaos Orb");
+        assert!(item.totals.is_empty());
         assert!(item.mods.is_empty());
+    }
+
+    #[test]
+    fn parses_block_ward_and_spirit_totals() {
+        let shield = parse_item(
+            "Item Class: Bucklers\nRarity: Rare\nTempest Emblem\nPearl Buckler\n--------\nBlock chance: 20%\nEvasion Rating: 336 (augmented)\n--------\nItem Level: 70\n",
+            &[],
+        )
+        .unwrap();
+        assert_eq!(
+            shield
+                .totals
+                .iter()
+                .map(|total| (total.key.as_str(), total.display.as_str()))
+                .collect::<Vec<_>>(),
+            vec![("block", "20%"), ("evasion", "336")]
+        );
+
+        let sceptre = parse_item(
+            "Item Class: Sceptres\nRarity: Rare\nOmen Sceptre\nOmen Sceptre\n--------\nSpirit: 100\n--------\nItem Level: 76\n",
+            &[],
+        )
+        .unwrap();
+        assert_eq!(sceptre.totals[0].key, "spirit");
+        assert_eq!(sceptre.totals[0].values, vec![100.0]);
+
+        let ward = parse_item(
+            "Item Class: Helmets\nRarity: Rare\nWard Hat\nFelt Cap\n--------\nRunic Ward: 42\n--------\nItem Level: 50\n",
+            &[],
+        )
+        .unwrap();
+        assert_eq!(ward.totals[0].key, "ward");
+        assert_eq!(ward.totals[0].display, "42");
     }
 
     #[test]
     fn template_strips_plus_and_numbers() {
         assert_eq!(template_of("+15 to maximum Life"), "# to maximum life");
-        assert_eq!(template_of("+12% to Fire Resistance"), "#% to fire resistance");
+        assert_eq!(
+            template_of("+12% to Fire Resistance"),
+            "#% to fire resistance"
+        );
         assert_eq!(
             template_of("Adds 5 to 10 Physical Damage"),
             "adds # to # physical damage"

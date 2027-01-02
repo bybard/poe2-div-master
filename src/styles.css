@@ -178,6 +178,15 @@ kbd {
   line-height: 1;
 }
 
+.listing-age {
+  white-space: nowrap;
+  color: var(--muted);
+}
+
+.listing-age.missing {
+  font-style: italic;
+}
+
 .listing-pager {
   margin-top: 8px;
 }
@@ -214,6 +223,10 @@ kbd {
 
 .compare-table tbody tr.compare-much_weaker {
   background: rgba(255, 90, 90, 0.12);
+}
+
+.compare-table tbody tr.compare-total td {
+  font-weight: 600;
 }
 
 .verdict {
