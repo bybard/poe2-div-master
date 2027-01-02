@@ -89,6 +89,11 @@ type InitPayload = {
   catalog_error: string | null;
 };
 
+type UpdateNotice = {
+  version: string;
+  download_url: string;
+};
+
 type CapturePayload = {
   ok: boolean;
   item: ItemView | null;
@@ -122,6 +127,7 @@ let openListing: number | null = null;
 let budgetTimer: number | null = null;
 let showMinHelp = false;
 let showVerdictHelp = false;
+let updateNotice: UpdateNotice | null = null;
 
 const CURRENCY_ICONS = new Set([
   "wisdom",
@@ -270,6 +276,12 @@ function render() {
       </div>
       <p class="hint">Hover an item in game and press <kbd>Alt</kbd>+<kbd>E</kbd>. This sends one Ctrl+C and reads the clipboard once.</p>
     </header>
+
+    ${
+      updateNotice
+        ? `<section class="update">Version ${escapeHtml(updateNotice.version)} is available. <button class="update-link" id="update-link" type="button">Download</button></section>`
+        : ""
+    }
 
     <section class="status ${waitSeconds > 0 ? "wait" : ""}">${escapeHtml(statusText)}</section>
 
@@ -432,6 +444,11 @@ function render() {
         mod.max = Number.isFinite(value) ? value : null;
       }
     });
+  });
+  document.querySelector("#update-link")?.addEventListener("click", () => {
+    if (updateNotice?.download_url) {
+      void openUrl(updateNotice.download_url);
+    }
   });
   document.querySelector("#trade-link")?.addEventListener("click", () => {
     if (results?.trade_url) {
@@ -678,8 +695,21 @@ function escapeHtml(value: string): string {
     .replace(/"/g, "&quot;");
 }
 
+async function checkForUpdate() {
+  try {
+    const notice = await invoke<UpdateNotice | null>("check_update");
+    if (notice?.version && notice.download_url) {
+      updateNotice = notice;
+      render();
+    }
+  } catch {
+    // A failed check shows nothing extra.
+  }
+}
+
 async function boot() {
   render();
+  void checkForUpdate();
   try {
     const init = await invoke<InitPayload>("init_app");
     leagues = init.leagues;
