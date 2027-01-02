@@ -16,6 +16,13 @@ type ModView = {
   tier: string | null;
 };
 
+type ItemTotal = {
+  key: string;
+  label: string;
+  display: string;
+  values: number[];
+};
+
 type ItemView = {
   item_class: string;
   rarity: string;
@@ -26,6 +33,7 @@ type ItemView = {
   sockets: string | null;
   corrupted: boolean;
   unidentified: boolean;
+  totals: ItemTotal[];
   mods: ModView[];
 };
 
@@ -44,6 +52,7 @@ type CompareRow = {
   yours_tier: string | null;
   theirs_tier: string | null;
   result: string;
+  group?: string;
 };
 
 type ListingView = {
@@ -54,7 +63,10 @@ type ListingView = {
   item_name: string;
   listing_url: string;
   item_level: number | null;
+  listed_at: string | null;
+  age: string;
   stats: ListingStat[];
+  totals: ItemTotal[];
   verdict: string;
   verdict_kind: string;
   rows: CompareRow[];
@@ -356,7 +368,7 @@ function render() {
               results.listings.length === 0
                 ? `<p class="muted">No listings returned.</p>`
                 : `<table>
-                    <thead><tr><th>Price</th><th>Currency</th><th>Seller</th><th>Matched stats</th><th></th><th></th></tr></thead>
+                    <thead><tr><th>Price</th><th>Currency</th><th>Seller</th><th>Age</th><th>Matched stats</th><th></th><th></th></tr></thead>
                     <tbody>
                       ${pageListings(results)
                         .map(
@@ -364,6 +376,7 @@ function render() {
                             <td>${listing.amount ?? "—"}</td>
                             <td>${currencyHtml(listing)}</td>
                             <td>${escapeHtml(listing.seller)}</td>
+                            <td class="listing-age ${listing.listed_at ? "" : "missing"}" title="${escapeHtml(listing.listed_at ?? "No timestamp")}">${escapeHtml(listing.age || "No timestamp")}</td>
                             <td class="verdict verdict-${escapeHtml(listing.verdict_kind)}">${escapeHtml(listing.verdict)}</td>
                             <td><button class="eye" type="button" data-listing="${index}" title="Show this item's stats" aria-label="Show this item's stats">👁</button></td>
                             <td>${
@@ -374,7 +387,7 @@ function render() {
                           </tr>
                           ${
                             openListing === index
-                              ? `<tr class="compare-row"><td colspan="6">${compareHtml(listing)}</td></tr>`
+                              ? `<tr class="compare-row"><td colspan="7">${compareHtml(listing)}</td></tr>`
                               : ""
                           }`,
                         )
@@ -550,9 +563,9 @@ function compareHtml(listing: ListingView): string {
       ? `<tr><td colspan="3">No stats returned for this listing.</td></tr>`
       : listing.rows
           .map(
-            (row) => `<tr class="${compareRowClass(row.result)}">
-              <td>${escapeHtml(row.yours ?? "—")}${tierSuffix(row.yours_tier)}</td>
-              <td>${escapeHtml(row.theirs ?? "—")}${tierSuffix(row.theirs_tier)}</td>
+            (row) => `<tr class="${compareRowClass(row.result)}${row.group === "total" ? " compare-total" : ""}">
+              <td>${escapeHtml(totalOrMod(row, "yours"))}${tierSuffix(row.yours_tier)}</td>
+              <td>${escapeHtml(totalOrMod(row, "theirs"))}${tierSuffix(row.theirs_tier)}</td>
               <td class="verdict verdict-${escapeHtml(row.result)}">${escapeHtml(resultLabel(row.result))}</td>
             </tr>`,
           )
@@ -567,6 +580,13 @@ function compareHtml(listing: ListingView): string {
       </table>
     </div>
   `;
+}
+
+function totalOrMod(row: CompareRow, side: "yours" | "theirs"): string {
+  const value = side === "yours" ? row.yours : row.theirs;
+  if (!value) return "—";
+  if (row.group === "total") return `${row.label}: ${value}`;
+  return value;
 }
 
 function tierSuffix(tier: string | null): string {
