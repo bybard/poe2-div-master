@@ -604,20 +604,68 @@ function currencyIconSrc(code: string | null): string | null {
   return `/currency/${key}.png`;
 }
 
+let fitToken = 0;
+
+function nextFrame(): Promise<void> {
+  return new Promise((resolve) => {
+    requestAnimationFrame(() => resolve());
+  });
+}
+
+function measureContentHeight(root: HTMLElement, width: number): number {
+  root.style.width = `${width}px`;
+  root.style.height = "fit-content";
+  return Math.ceil(root.scrollHeight);
+}
+
+function clearFitStyles(root: HTMLElement) {
+  root.style.width = "";
+  root.style.height = "";
+}
+
 async function fitWindow() {
   const root = document.querySelector<HTMLElement>("#app");
   if (!root) return;
+  const token = ++fitToken;
   try {
-    const monitor = await currentMonitor();
+    let monitor = null;
+    try {
+      monitor = await currentMonitor();
+    } catch {
+      monitor = null;
+    }
+    if (token !== fitToken) return;
+
     const scale = monitor?.scaleFactor ?? 1;
     const maxWidth = monitor ? Math.floor(monitor.workArea.size.width / scale) - 24 : 900;
     const maxHeight = monitor ? Math.floor(monitor.workArea.size.height / scale) - 24 : 1000;
     const width = Math.min(openListing !== null || results ? 760 : 500, maxWidth);
-    const contentHeight = Math.ceil(root.getBoundingClientRect().height);
+
+    const applySize = async () => {
+      if (token !== fitToken) return null;
+      const contentHeight = measureContentHeight(root, width);
+      const height = Math.min(Math.max(contentHeight + 2, 140), maxHeight);
+      document.documentElement.style.overflow = contentHeight + 2 > maxHeight ? "auto" : "hidden";
+      await getCurrentWindow().setSize(new LogicalSize(width, height));
+      return height;
+    };
+
+    const firstHeight = await applySize();
+    if (firstHeight === null || token !== fitToken) return;
+
+    // Width changes reflow the item and results, so measure again after the window catches up.
+    await nextFrame();
+    if (token !== fitToken) return;
+    const contentHeight = measureContentHeight(root, width);
     const height = Math.min(Math.max(contentHeight + 2, 140), maxHeight);
-    document.documentElement.style.overflow = contentHeight + 2 > maxHeight ? "auto" : "hidden";
-    await getCurrentWindow().setSize(new LogicalSize(width, height));
+    if (height !== firstHeight) {
+      document.documentElement.style.overflow = contentHeight + 2 > maxHeight ? "auto" : "hidden";
+      await getCurrentWindow().setSize(new LogicalSize(width, height));
+    }
+    if (token !== fitToken) return;
+    clearFitStyles(root);
   } catch {
+    if (token === fitToken) clearFitStyles(root);
     // The Vite page can open outside the Tauri window.
   }
 }

@@ -20,6 +20,8 @@
 html,
 body {
   margin: 0;
+  height: auto;
+  min-height: 0;
   background: transparent;
   color: var(--text);
   overflow: hidden;
@@ -30,6 +32,8 @@ body {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  height: fit-content;
+  min-height: 0;
   background: rgba(20, 17, 14, 0.78);
 }
 
