@@ -146,11 +146,19 @@ kbd {
   border-color: var(--gold);
 }
 
-.update-link {
+.update-link,
+.update-dismiss {
   padding: 2px 8px;
   margin-left: 4px;
+}
+
+.update-link {
   color: var(--gold);
   border-color: var(--gold);
+}
+
+.update-dismiss {
+  color: var(--muted);
 }
 
 .status {

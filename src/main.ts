@@ -140,6 +140,7 @@ let budgetTimer: number | null = null;
 let showMinHelp = false;
 let showVerdictHelp = false;
 let updateNotice: UpdateNotice | null = null;
+let updateDismissed = false;
 
 const CURRENCY_ICONS = new Set([
   "wisdom",
@@ -290,8 +291,8 @@ function render() {
     </header>
 
     ${
-      updateNotice
-        ? `<section class="update">Version ${escapeHtml(updateNotice.version)} is available. <button class="update-link" id="update-link" type="button">Download</button></section>`
+      updateNotice && !updateDismissed
+        ? `<section class="update">Version ${escapeHtml(updateNotice.version)} is available. <button class="update-link" id="update-link" type="button">Download</button> <button class="update-dismiss" id="update-dismiss" type="button">Dismiss</button></section>`
         : ""
     }
 
@@ -462,6 +463,10 @@ function render() {
     if (updateNotice?.download_url) {
       void openUrl(updateNotice.download_url);
     }
+  });
+  document.querySelector("#update-dismiss")?.addEventListener("click", () => {
+    updateDismissed = true;
+    render();
   });
   document.querySelector("#trade-link")?.addEventListener("click", () => {
     if (results?.trade_url) {
@@ -718,7 +723,7 @@ function escapeHtml(value: string): string {
 async function checkForUpdate() {
   try {
     const notice = await invoke<UpdateNotice | null>("check_update");
-    if (notice?.version && notice.download_url) {
+    if (notice?.version && notice.download_url && !updateDismissed) {
       updateNotice = notice;
       render();
     }

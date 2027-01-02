@@ -3,8 +3,11 @@ use std::time::Duration;
 
 const LATEST_RELEASE_URL: &str =
     "https://api.github.com/repos/bybard/poe2-div-master/releases/latest";
+const LATEST_RELEASE_PAGE: &str =
+    "https://github.com/bybard/poe2-div-master/releases/latest";
 const RELEASE_ASSET: &str = "Bards-Div-Master.exe";
 const USER_AGENT: &str = concat!("Bards-Div-Master/", env!("CARGO_PKG_VERSION"));
+const CHECK_TIMEOUT: Duration = Duration::from_secs(20);
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct UpdateNotice {
@@ -26,22 +29,68 @@ struct GithubAsset {
 }
 
 pub async fn check_for_update() -> Option<UpdateNotice> {
-    let http = reqwest::Client::builder()
+    let http = http_client()?;
+    let release = match fetch_latest_release(&http).await {
+        Ok(release) => release,
+        Err(_) => fetch_latest_from_release_page(&http).await?,
+    };
+    notice_if_newer(env!("CARGO_PKG_VERSION"), &release)
+}
+
+fn http_client() -> Option<reqwest::Client> {
+    reqwest::Client::builder()
         .user_agent(USER_AGENT)
-        .timeout(Duration::from_secs(8))
+        .timeout(CHECK_TIMEOUT)
         .build()
-        .ok()?;
+        .ok()
+}
+
+async fn fetch_latest_release(http: &reqwest::Client) -> Result<GithubRelease, ()> {
     let response = http
         .get(LATEST_RELEASE_URL)
         .header("Accept", "application/vnd.github+json")
         .send()
         .await
-        .ok()?;
+        .map_err(|_| ())?;
+    if !response.status().is_success() {
+        return Err(());
+    }
+    response.json::<GithubRelease>().await.map_err(|_| ())
+}
+
+async fn fetch_latest_from_release_page(http: &reqwest::Client) -> Option<GithubRelease> {
+    let response = http.get(LATEST_RELEASE_PAGE).send().await.ok()?;
     if !response.status().is_success() {
         return None;
     }
-    let release = response.json::<GithubRelease>().await.ok()?;
-    notice_if_newer(env!("CARGO_PKG_VERSION"), &release)
+    release_from_page_url(response.url().as_str())
+}
+
+fn release_from_page_url(url: &str) -> Option<GithubRelease> {
+    let tag = tag_from_release_url(url)?;
+    Some(GithubRelease {
+        html_url: Some(format!(
+            "https://github.com/bybard/poe2-div-master/releases/tag/{tag}"
+        )),
+        assets: vec![GithubAsset {
+            name: RELEASE_ASSET.to_string(),
+            browser_download_url: format!(
+                "https://github.com/bybard/poe2-div-master/releases/download/{tag}/{RELEASE_ASSET}"
+            ),
+        }],
+        tag_name: tag,
+    })
+}
+
+fn tag_from_release_url(url: &str) -> Option<String> {
+    let marker = "/releases/tag/";
+    let tag = url.split(marker).nth(1)?;
+    let tag = tag.split(['?', '#', '/']).next()?.trim();
+    if tag.is_empty() {
+        None
+    } else {
+        Some(tag.to_string())
+    }
 }
 
 fn notice_if_newer(current: &str, release: &GithubRelease) -> Option<UpdateNotice> {
@@ -180,5 +229,45 @@ mod tests {
         assert!(!is_newer("0.1.0", "0.1.0"));
         assert!(!is_newer("0.1.0", "0.1.1"));
         assert_eq!(normalize_version("v0.1.1").as_deref(), Some("0.1.1"));
+    }
+
+    #[test]
+    fn version_1_0_0_is_older_than_later_github_tags() {
+        assert!(is_newer("1.1.0", "1.0.0"));
+        assert!(is_newer("1.2.0", "1.0.0"));
+        let notice = notice_if_newer(
+            "1.0.0",
+            &release(
+                "v1.2.0",
+                Some("https://github.com/bybard/poe2-div-master/releases/download/v1.2.0/Bards-Div-Master.exe"),
+            ),
+        )
+        .expect("1.0.0 should see 1.2.0");
+        assert_eq!(notice.version, "1.2.0");
+    }
+
+    #[test]
+    fn release_page_url_builds_download_notice() {
+        let release = release_from_page_url(
+            "https://github.com/bybard/poe2-div-master/releases/tag/v1.2.0",
+        )
+        .expect("tag page");
+        let notice = notice_if_newer("1.0.0", &release).expect("newer release");
+        assert_eq!(notice.version, "1.2.0");
+        assert_eq!(
+            notice.download_url,
+            "https://github.com/bybard/poe2-div-master/releases/download/v1.2.0/Bards-Div-Master.exe"
+        );
+        assert_eq!(
+            tag_from_release_url(
+                "https://github.com/bybard/poe2-div-master/releases/tag/v1.2.0?foo=1"
+            )
+            .as_deref(),
+            Some("v1.2.0")
+        );
+        assert_eq!(
+            tag_from_release_url("https://github.com/bybard/poe2-div-master/releases/latest"),
+            None
+        );
     }
 }
