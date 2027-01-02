@@ -241,13 +241,7 @@ impl TradeClient {
     pub fn search_budget(&self) -> SearchBudget {
         let search = self.search_limit.lock().unwrap().snapshot();
         let fetch = self.fetch_limit.lock().unwrap().snapshot();
-        let mut summary = search.summary.clone();
-        if fetch.known {
-            summary.push(' ');
-            summary.push_str(&fetch.summary);
-        } else {
-            summary.push_str(" Fetch budget is unknown until the first listing load.");
-        }
+        let summary = compact_budget_summary(&search, &fetch);
         SearchBudget {
             known: search.known || fetch.known,
             windows: search.windows,
@@ -656,28 +650,48 @@ fn rarity_label(rarity: Rarity) -> &'static str {
     }
 }
 
-pub fn match_note(total: u64, filter_count: usize, filters_tight: bool) -> String {
+pub fn match_note(total: u64, _filter_count: usize, filters_tight: bool) -> String {
     if total == 0 {
-        return format!(
-            "No listings matched. This search used {filter_count} stat filter{}. A tight search can hide cheaper similar items.",
-            if filter_count == 1 { "" } else { "s" }
-        );
+        return "No listings matched.".into();
     }
     if total == 1 {
-        let tightness = if filters_tight {
-            "The filters were tight"
-        } else {
-            "The filters may still be narrower than the market"
-        };
-        return format!(
-            "Only 1 listing matched. That price is one seller's ask, not a typical value. {tightness}: {filter_count} stat filter{} used. Untick a less important mod and search again to see more listings. No typical price is shown from a single listing.",
-            if filter_count == 1 { "" } else { "s" }
-        );
+        if filters_tight {
+            return "1 listing. Tight filters; one ask is not a typical price.".into();
+        }
+        return "1 listing. One ask is not a typical price.".into();
     }
+    format!("{total} listings.")
+}
+
+fn compact_budget_summary(search: &SearchBudget, fetch: &SearchBudget) -> String {
     format!(
-        "{total} listings matched. Showing the cheapest ones. This search used {filter_count} stat filter{}.",
-        if filter_count == 1 { "" } else { "s" }
+        "{} · {}",
+        compact_budget_part("S", search),
+        compact_budget_part("F", fetch)
     )
+}
+
+fn compact_budget_part(prefix: &str, budget: &SearchBudget) -> String {
+    if !budget.known {
+        return format!("{prefix} —");
+    }
+    let windows = budget
+        .windows
+        .iter()
+        .map(|window| format!("{}/{}", window.remaining, window.limit))
+        .collect::<Vec<_>>()
+        .join("·");
+    let mut label = if windows.is_empty() {
+        format!("{prefix} —")
+    } else {
+        format!("{prefix} {windows}")
+    };
+    if let Some(wait) = budget.wait_seconds {
+        label.push_str(&format!(" {wait}s"));
+    } else if budget.close_to_timeout {
+        label.push_str(" close");
+    }
+    label
 }
 
 fn listing_page_url(league: &str, search_id: &str) -> String {
@@ -968,8 +982,18 @@ fn compare_listing(item: &ItemView, stats: &[ListingStat]) -> (String, String, V
         });
     }
 
+    rows.sort_by_key(compare_row_group);
     let (verdict, kind) = listing_verdict(&judged);
     (verdict, kind, rows)
+}
+
+fn compare_row_group(row: &CompareRow) -> u8 {
+    match (row.yours.is_some(), row.theirs.is_some()) {
+        (true, true) => 0,
+        (true, false) => 1,
+        (false, true) => 2,
+        (false, false) => 3,
+    }
 }
 
 fn compare_rolls(text: &str, yours: &[f64], theirs: &[f64]) -> String {
@@ -1236,10 +1260,15 @@ mod tests {
     #[test]
     fn single_listing_note_does_not_invent_a_price() {
         let note = match_note(1, 4, true);
-        assert!(note.contains("Only 1 listing matched"));
-        assert!(note.contains("not a typical value"));
-        assert!(note.contains("filters were tight"));
+        assert!(note.contains("1 listing"));
+        assert!(note.contains("not a typical price"));
+        assert!(note.contains("Tight filters"));
         assert!(!note.to_ascii_lowercase().contains("worth"));
+        assert!(note.len() < 80);
+        let many = match_note(12, 4, false);
+        assert_eq!(many, "12 listings.");
+        assert!(!many.contains("Showing"));
+        assert!(!many.contains("stat filter"));
     }
 
     #[test]
@@ -1452,6 +1481,94 @@ mod tests {
         assert_eq!(rows[1].result, "stronger");
         assert_eq!(rows[2].result, "much_weaker");
         assert_eq!(rows[5].result, "unmatched");
+        assert!(rows[5].yours.is_none());
+        assert_eq!(rows[5].theirs.as_deref(), Some("+12 to Dexterity"));
+    }
+
+    #[test]
+    fn compare_rows_sort_matched_then_copied_only_then_listing_only() {
+        let item = sample_item(vec![
+            sample_mod(
+                0,
+                "20% increased Movement Speed",
+                vec![20.0],
+                "#% increased movement speed",
+                true,
+            ),
+            sample_mod(1, "+18 to Evasion Rating", vec![18.0], "# to evasion rating", false),
+            sample_mod(2, "+30 to maximum Life", vec![30.0], "# to maximum life", true),
+        ]);
+        let listing = vec![
+            sample_stat(
+                "18% increased Movement Speed",
+                vec![18.0],
+                "#% increased movement speed",
+            ),
+            sample_stat("+12 to Dexterity", vec![12.0], "# to dexterity"),
+            sample_stat("+28 to maximum Life", vec![28.0], "# to maximum life"),
+        ];
+        let (_, _, rows) = compare_listing(&item, &listing);
+        assert_eq!(rows.len(), 4);
+        assert_eq!(rows[0].yours.as_deref(), Some("20% increased Movement Speed"));
+        assert_eq!(rows[0].theirs.as_deref(), Some("18% increased Movement Speed"));
+        assert_eq!(rows[1].yours.as_deref(), Some("+30 to maximum Life"));
+        assert_eq!(rows[1].theirs.as_deref(), Some("+28 to maximum Life"));
+        assert_eq!(rows[2].yours.as_deref(), Some("+18 to Evasion Rating"));
+        assert!(rows[2].theirs.is_none());
+        assert!(rows[3].yours.is_none());
+        assert_eq!(rows[3].theirs.as_deref(), Some("+12 to Dexterity"));
+        assert_eq!(rows[0].result, "stronger");
+        assert_eq!(rows[1].result, "stronger");
+        assert_eq!(rows[2].result, "unmatched");
+        assert_eq!(rows[3].result, "unmatched");
+    }
+
+    #[test]
+    fn compact_budget_summary_stays_short() {
+        let unknown = SearchBudget {
+            known: false,
+            windows: Vec::new(),
+            close_to_timeout: false,
+            wait_seconds: None,
+            summary: String::new(),
+        };
+        assert_eq!(compact_budget_summary(&unknown, &unknown), "S — · F —");
+        let search = SearchBudget {
+            known: true,
+            windows: vec![
+                crate::rate_limit::BudgetWindow {
+                    hits: 1,
+                    limit: 5,
+                    period: 10,
+                    remaining: 4,
+                },
+                crate::rate_limit::BudgetWindow {
+                    hits: 1,
+                    limit: 15,
+                    period: 60,
+                    remaining: 14,
+                },
+            ],
+            close_to_timeout: false,
+            wait_seconds: None,
+            summary: String::new(),
+        };
+        let fetch = SearchBudget {
+            known: true,
+            windows: vec![crate::rate_limit::BudgetWindow {
+                hits: 1,
+                limit: 10,
+                period: 10,
+                remaining: 9,
+            }],
+            close_to_timeout: true,
+            wait_seconds: None,
+            summary: String::new(),
+        };
+        let summary = compact_budget_summary(&search, &fetch);
+        assert_eq!(summary, "S 4/5·14/15 · F 9/10 close");
+        assert!(!summary.contains("budget"));
+        assert!(summary.len() < 40);
     }
 
     #[test]

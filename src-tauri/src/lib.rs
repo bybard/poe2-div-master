@@ -46,17 +46,6 @@ async fn init_app(state: State<'_, AppState>) -> Result<InitPayload, String> {
 }
 
 #[tauri::command]
-fn parse_item_text(state: State<'_, AppState>, text: String) -> Result<ItemView, String> {
-    parse_to_view(&state.trade, &text)
-}
-
-#[tauri::command]
-fn read_clipboard_item(state: State<'_, AppState>) -> Result<ItemView, String> {
-    let text = capture::read_clipboard_once()?;
-    parse_to_view(&state.trade, &text)
-}
-
-#[tauri::command]
 fn capture_item(state: State<'_, AppState>) -> Result<ItemView, String> {
     let text = capture::capture_hovered_item()?;
     parse_to_view(&state.trade, &text)
@@ -164,8 +153,6 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             init_app,
-            parse_item_text,
-            read_clipboard_item,
             capture_item,
             search_listings,
             load_more_listings,
