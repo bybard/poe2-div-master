@@ -14,10 +14,10 @@
       {
         "label": "main",
         "title": "Bards Div Master",
-        "width": 440,
-        "height": 640,
+        "width": 500,
+        "height": 220,
         "minWidth": 380,
-        "minHeight": 280,
+        "minHeight": 140,
         "alwaysOnTop": true,
         "resizable": true,
         "visible": true,

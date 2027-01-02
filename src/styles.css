@@ -109,7 +109,6 @@ button:disabled {
 .hint,
 .muted,
 .meta,
-footer,
 .mod-kind {
   color: var(--muted);
   font-size: 12px;
@@ -338,12 +337,15 @@ td {
   border-bottom: 1px solid var(--line);
 }
 
-a {
+a,
+.open-search {
   color: var(--gold);
   font-size: 12px;
 }
 
-footer {
-  margin-top: auto;
-  padding-top: 4px;
+.open-search {
+  background: #3a2e14;
+  border-color: var(--gold);
+  font-weight: 600;
+  white-space: nowrap;
 }
