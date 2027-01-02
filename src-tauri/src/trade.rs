@@ -1,9 +1,14 @@
 use crate::parser::{default_min, default_selected, ParsedItem, Rarity};
 use crate::rate_limit::{headers_to_map, RateLimitWait, RateLimiter, SearchBudget};
 use crate::stats::{base_types, ItemCatalog, StatCatalog, StatIndex};
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine;
+use flate2::write::GzEncoder;
+use flate2::Compression;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::io::Write;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -341,7 +346,7 @@ impl TradeClient {
         let listings = if first_ids.is_empty() {
             Vec::new()
         } else {
-            self.fetch_listings(&first_ids, &search_id, &request)
+            self.fetch_listings(&first_ids, &search_id, &request, &query)
                 .await?
         };
 
@@ -397,7 +402,12 @@ impl TradeClient {
             .cloned()
             .collect();
         let more = self
-            .fetch_listings(&next_ids, &session.search_id, &session.request)
+            .fetch_listings(
+                &next_ids,
+                &session.search_id,
+                &session.request,
+                &build_query(&session.request),
+            )
             .await?;
         result.listings.extend(more);
         result.cached = false;
@@ -418,6 +428,7 @@ impl TradeClient {
         ids: &[String],
         search_id: &str,
         request: &SearchRequest,
+        query: &Value,
     ) -> Result<Vec<ListingView>, TradeError> {
         if ids.len() > FETCH_BATCH {
             return Err(TradeError::Message {
@@ -479,16 +490,17 @@ impl TradeClient {
             .map(|entry| {
                 let price = entry.listing.as_ref().and_then(|l| l.price.as_ref());
                 let currency = price.and_then(|p| p.currency.clone());
+                let seller = entry
+                    .listing
+                    .as_ref()
+                    .and_then(|l| l.account.as_ref())
+                    .and_then(|a| a.name.clone())
+                    .unwrap_or_else(|| "Unknown seller".into());
                 ListingView {
                     amount: price.and_then(|p| p.amount),
                     currency_label: currency_label(currency.as_deref()),
                     currency,
-                    seller: entry
-                        .listing
-                        .as_ref()
-                        .and_then(|l| l.account.as_ref())
-                        .and_then(|a| a.name.clone())
-                        .unwrap_or_else(|| "Unknown seller".into()),
+                    seller: seller.clone(),
                     item_name: entry
                         .item
                         .as_ref()
@@ -504,7 +516,7 @@ impl TradeClient {
                             }
                         })
                         .unwrap_or_default(),
-                    listing_url: listing_page_url(&request.league, search_id),
+                    listing_url: listing_page_url(&request.league, search_id, query, &seller),
                     item_level: entry.item.as_ref().and_then(|item| item.ilvl),
                     stats: entry.item.as_ref().map(listing_stats).unwrap_or_default(),
                     verdict: String::new(),
@@ -694,15 +706,52 @@ fn compact_budget_part(prefix: &str, budget: &SearchBudget) -> String {
     label
 }
 
-fn listing_page_url(league: &str, search_id: &str) -> String {
-    if search_id.is_empty() {
+fn listing_page_url(league: &str, search_id: &str, query: &Value, seller: &str) -> String {
+    if seller.is_empty() || seller == "Unknown seller" {
+        return trade_search_url(league, search_id);
+    }
+    match seller_search_state(query, seller) {
+        Some(state) => trade_search_url(league, &state),
+        None => trade_search_url(league, search_id),
+    }
+}
+
+fn trade_search_url(league: &str, state: &str) -> String {
+    if state.is_empty() {
         return String::new();
     }
     format!(
         "{TRADE_HOST}/trade/search/poe2/{}/{}",
         urlencoding::encode(league),
-        urlencoding::encode(search_id)
+        urlencoding::encode(state)
     )
+}
+
+fn seller_search_state(query: &Value, seller: &str) -> Option<String> {
+    let mut inner = query.get("query")?.clone();
+    let filters = inner
+        .as_object_mut()?
+        .entry("filters")
+        .or_insert_with(|| json!({}));
+    let trade_filters = filters
+        .as_object_mut()?
+        .entry("trade_filters")
+        .or_insert_with(|| json!({ "filters": {} }));
+    trade_filters
+        .as_object_mut()?
+        .entry("filters")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()?
+        .insert("account".into(), json!({ "input": seller }));
+    encode_trade_query(&inner)
+}
+
+fn encode_trade_query(query: &Value) -> Option<String> {
+    let json = serde_json::to_vec(query).ok()?;
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+    encoder.write_all(&json).ok()?;
+    let compressed = encoder.finish().ok()?;
+    Some(URL_SAFE_NO_PAD.encode(compressed))
 }
 
 fn listing_stats(item: &FetchItem) -> Vec<ListingStat> {
@@ -1248,13 +1297,63 @@ mod tests {
 
     #[test]
     fn listing_page_url_opens_the_same_trade_search() {
-        let url = listing_page_url("Conquerors of Wraeclast", "abc123");
+        let url = trade_search_url("Conquerors of Wraeclast", "abc123");
         assert_eq!(
             url,
             "https://pathofexile2.com/trade/search/poe2/Conquerors%20of%20Wraeclast/abc123"
         );
         assert!(!url.contains("/item/"));
-        assert!(listing_page_url("Conquerors of Wraeclast", "").is_empty());
+        assert!(trade_search_url("Conquerors of Wraeclast", "").is_empty());
+    }
+
+    fn decode_trade_query(state: &str) -> Value {
+        let compressed = URL_SAFE_NO_PAD.decode(state).unwrap();
+        let mut decoder = flate2::read::GzDecoder::new(compressed.as_slice());
+        let mut json = Vec::new();
+        std::io::Read::read_to_end(&mut decoder, &mut json).unwrap();
+        serde_json::from_slice(&json).unwrap()
+    }
+
+    #[test]
+    fn listing_open_url_filters_to_the_seller_account() {
+        let query = json!({
+            "query": {
+                "status": { "option": "securable" },
+                "type": "Gold Ring",
+                "filters": {
+                    "type_filters": { "filters": { "rarity": { "option": "rare" } } }
+                },
+                "stats": [{ "type": "and", "filters": [] }]
+            },
+            "sort": { "price": "asc" }
+        });
+        let url = listing_page_url("Conquerors of Wraeclast", "abc123", &query, "Seller#1");
+        assert!(url.starts_with(
+            "https://pathofexile2.com/trade/search/poe2/Conquerors%20of%20Wraeclast/"
+        ));
+        assert!(!url.contains("/item/"));
+        assert!(!url.ends_with("/abc123"));
+        let state = url.rsplit('/').next().unwrap();
+        let decoded = decode_trade_query(state);
+        assert_eq!(decoded["type"], "Gold Ring");
+        assert_eq!(
+            decoded["filters"]["trade_filters"]["filters"]["account"]["input"],
+            "Seller#1"
+        );
+        assert_eq!(
+            decoded["filters"]["type_filters"]["filters"]["rarity"]["option"],
+            "rare"
+        );
+        let fallback = listing_page_url(
+            "Conquerors of Wraeclast",
+            "abc123",
+            &query,
+            "Unknown seller",
+        );
+        assert_eq!(
+            fallback,
+            "https://pathofexile2.com/trade/search/poe2/Conquerors%20of%20Wraeclast/abc123"
+        );
     }
 
     #[test]
@@ -1495,8 +1594,20 @@ mod tests {
                 "#% increased movement speed",
                 true,
             ),
-            sample_mod(1, "+18 to Evasion Rating", vec![18.0], "# to evasion rating", false),
-            sample_mod(2, "+30 to maximum Life", vec![30.0], "# to maximum life", true),
+            sample_mod(
+                1,
+                "+18 to Evasion Rating",
+                vec![18.0],
+                "# to evasion rating",
+                false,
+            ),
+            sample_mod(
+                2,
+                "+30 to maximum Life",
+                vec![30.0],
+                "# to maximum life",
+                true,
+            ),
         ]);
         let listing = vec![
             sample_stat(
@@ -1509,8 +1620,14 @@ mod tests {
         ];
         let (_, _, rows) = compare_listing(&item, &listing);
         assert_eq!(rows.len(), 4);
-        assert_eq!(rows[0].yours.as_deref(), Some("20% increased Movement Speed"));
-        assert_eq!(rows[0].theirs.as_deref(), Some("18% increased Movement Speed"));
+        assert_eq!(
+            rows[0].yours.as_deref(),
+            Some("20% increased Movement Speed")
+        );
+        assert_eq!(
+            rows[0].theirs.as_deref(),
+            Some("18% increased Movement Speed")
+        );
         assert_eq!(rows[1].yours.as_deref(), Some("+30 to maximum Life"));
         assert_eq!(rows[1].theirs.as_deref(), Some("+28 to maximum Life"));
         assert_eq!(rows[2].yours.as_deref(), Some("+18 to Evasion Rating"));
@@ -1685,7 +1802,10 @@ mod tests {
         assert!(result.listings.len() <= 10);
         assert!(result.trade_url.contains("/trade/search/poe2/"));
         assert!(result.listings[0].seller.len() > 0);
-        assert_eq!(result.listings[0].listing_url, result.trade_url);
+        assert!(result.listings[0]
+            .listing_url
+            .contains("/trade/search/poe2/"));
+        assert_ne!(result.listings[0].listing_url, result.trade_url);
         assert!(!result.listings[0].listing_url.contains("/item/"));
         if result.can_load_more {
             let search_left_before = client.search_budget();

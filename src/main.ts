@@ -335,7 +335,7 @@ function render() {
             <div class="results-head">
               <h2>Cheapest listings</h2>
               <button class="help" id="verdict-help" type="button" title="How the matched-stat verdict works" aria-label="How the matched-stat verdict works">?</button>
-              <a href="#" id="trade-link">Open this search on the trade site</a>
+              <button class="open-search" id="trade-link" type="button">Open this search on the trade site</button>
             </div>
             <p class="help-box ${showVerdictHelp ? "" : "hidden"}" id="verdict-help-box">
               Ticked mods set the trade search. The verdict uses every stat that matches between your item and the listing.
@@ -356,7 +356,7 @@ function render() {
                             <td><button class="eye" type="button" data-listing="${index}" title="Show this item's stats" aria-label="Show this item's stats">👁</button></td>
                             <td>${
                               listing.listing_url
-                                ? `<button class="open-listing" type="button" data-listing-url="${escapeHtml(listing.listing_url)}" title="Open this search on the trade site" aria-label="Open this search on the trade site">Open</button>`
+                                ? `<button class="open-listing" type="button" data-listing-url="${escapeHtml(listing.listing_url)}" title="Open this seller's listings on the trade site" aria-label="Open this seller's listings on the trade site">Open</button>`
                                 : ""
                             }</td>
                           </tr>
@@ -380,9 +380,6 @@ function render() {
         : ""
     }
 
-    <footer>
-      Not affiliated with Grinding Gear Games. Personal price check only. English item text. No login.
-    </footer>
   `;
 
   document.querySelector<HTMLSelectElement>("#league")?.addEventListener("change", (event) => {
@@ -436,8 +433,7 @@ function render() {
       }
     });
   });
-  document.querySelector("#trade-link")?.addEventListener("click", (event) => {
-    event.preventDefault();
+  document.querySelector("#trade-link")?.addEventListener("click", () => {
     if (results?.trade_url) {
       void openUrl(results.trade_url);
     }
@@ -617,8 +613,9 @@ async function fitWindow() {
     const maxWidth = monitor ? Math.floor(monitor.workArea.size.width / scale) - 24 : 900;
     const maxHeight = monitor ? Math.floor(monitor.workArea.size.height / scale) - 24 : 1000;
     const width = Math.min(openListing !== null || results ? 760 : 500, maxWidth);
-    const height = Math.min(Math.max(Math.ceil(root.scrollHeight) + 8, 280), maxHeight);
-    document.documentElement.style.overflow = root.scrollHeight + 8 > maxHeight ? "auto" : "hidden";
+    const contentHeight = Math.ceil(root.getBoundingClientRect().height);
+    const height = Math.min(Math.max(contentHeight + 2, 140), maxHeight);
+    document.documentElement.style.overflow = contentHeight + 2 > maxHeight ? "auto" : "hidden";
     await getCurrentWindow().setSize(new LogicalSize(width, height));
   } catch {
     // The Vite page can open outside the Tauri window.

@@ -23,6 +23,8 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 tokio = { version = "1", features = ["sync", "time", "macros", "rt-multi-thread"] }
 urlencoding = "2"
 arboard = "3"
+flate2 = "=1.2.0"
+base64 = "=0.22.1"
 
 [target.'cfg(windows)'.dependencies]
 enigo = "0.3"
