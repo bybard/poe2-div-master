@@ -29,14 +29,38 @@ Cloud gaming without clipboard forwarding will not work. The game copies the hov
 
 ## How to run
 
-Needs Windows, Node.js 20+, and current stable Rust.
+Needs Windows, Node.js 20+, and current stable Rust. Keep Git in WSL if you like. Run the overlay from the Windows checkout.
+
+First install:
 
 ```powershell
 npm install
+```
+
+Window 1, start the Vite dev server and leave it running:
+
+```powershell
+make dev
+```
+
+Window 2, build the debug exe and start it:
+
+```powershell
+make run
+```
+
+Those commands do the same steps as:
+
+```powershell
 npm run dev
 ```
 
-Then start `src-tauri\target\debug\poe2-div-master.exe`.
+```powershell
+cargo build --manifest-path src-tauri/Cargo.toml
+src-tauri\target\debug\poe2-div-master.exe
+```
+
+The debug exe loads the Vite server at `http://localhost:1420`. Do not use `npm run tauri dev` for this debug overlay run.
 
 Build a Windows installer / executable:
 
