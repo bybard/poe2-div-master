@@ -132,11 +132,25 @@ kbd {
 
 .status,
 .item,
-.results {
+.results,
+.update {
   background: rgba(29, 25, 20, 0.72);
   border: 1px solid var(--line);
   border-radius: 6px;
   padding: 6px 8px;
+}
+
+.update {
+  font-size: 12px;
+  line-height: 1.3;
+  border-color: var(--gold);
+}
+
+.update-link {
+  padding: 2px 8px;
+  margin-left: 4px;
+  color: var(--gold);
+  border-color: var(--gold);
 }
 
 .status {

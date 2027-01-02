@@ -4,6 +4,7 @@ mod parser;
 mod rate_limit;
 mod stats;
 mod trade;
+mod update;
 
 use parser::parse_item;
 use serde::Serialize;
@@ -72,6 +73,11 @@ fn search_wait(state: State<'_, AppState>) -> Option<rate_limit::RateLimitWait> 
 #[tauri::command]
 fn search_budget(state: State<'_, AppState>) -> rate_limit::SearchBudget {
     state.trade.search_budget()
+}
+
+#[tauri::command]
+async fn check_update() -> Option<update::UpdateNotice> {
+    update::check_for_update().await
 }
 
 fn parse_to_view(trade: &TradeClient, text: &str) -> Result<ItemView, String> {
@@ -157,7 +163,8 @@ pub fn run() {
             search_listings,
             load_more_listings,
             search_wait,
-            search_budget
+            search_budget,
+            check_update
         ])
         .run(tauri::generate_context!())
         .expect("error while running Bards Div Master");
