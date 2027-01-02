@@ -37,23 +37,13 @@ First install:
 npm install
 ```
 
-GNU make is not included with Windows PowerShell. Use `overlay.ps1` unless you already have GNU make.
-
-Window 1, start the Vite dev server and leave it running. Use one of these:
-
-```powershell
-.\overlay.ps1 dev
-```
+Window 1, start the Vite dev server and leave it running:
 
 ```powershell
 make dev
 ```
 
-Window 2, build the debug exe and start it. Use one of these:
-
-```powershell
-.\overlay.ps1 run
-```
+Window 2, build the debug exe and start it:
 
 ```powershell
 make run
@@ -71,8 +61,6 @@ src-tauri\target\debug\poe2-div-master.exe
 ```
 
 The debug exe loads the Vite server at `http://localhost:1420`. Do not use `npm run tauri dev` for this debug overlay run.
-
-If PowerShell blocks the script, run `powershell -ExecutionPolicy Bypass -File .\overlay.ps1 dev` and the matching `run` command.
 
 Build a Windows installer / executable:
 

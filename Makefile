@@ -1,5 +1,4 @@
 # Windows overlay run. Keep Git in WSL if you like; run these from the Windows checkout.
-# GNU make is not included with Windows PowerShell. Use overlay.ps1 if make is missing.
 #
 # Window 1: make dev
 # Window 2: make run
