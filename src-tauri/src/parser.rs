@@ -247,6 +247,8 @@ pub fn parse_item(text: &str, known_bases: &[String]) -> Result<ParsedItem, Pars
         pending_tier = None;
     }
 
+    totals.sort_by_key(|total| total_sort_key(&total.key));
+
     Ok(ParsedItem {
         item_class,
         rarity,
@@ -927,7 +929,7 @@ Reforges a rare item with new random modifiers
                 .iter()
                 .map(|total| (total.key.as_str(), total.display.as_str()))
                 .collect::<Vec<_>>(),
-            vec![("block", "20%"), ("evasion", "336")]
+            vec![("evasion", "336"), ("block", "20%")]
         );
 
         let sceptre = parse_item(
