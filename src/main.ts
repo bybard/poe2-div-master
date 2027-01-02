@@ -116,8 +116,7 @@ let results: SearchResult | null = null;
 let listingPage = 0;
 const LISTING_PAGE_SIZE = 10;
 let instantBuyout = true;
-let pasteText = "";
-let budgetText = "Search budget is unknown until the first search.";
+let budgetText = "S — · F —";
 let budgetClose = false;
 let openListing: number | null = null;
 let budgetTimer: number | null = null;
@@ -208,8 +207,7 @@ async function runSearch() {
     results = result;
     listingPage = 0;
     openListing = null;
-    const cacheNote = result.cached ? " Identical search reused from cache." : "";
-    statusText = `${result.match_note} ${listingRangeText(result)}.${cacheNote}`;
+    statusText = searchSummaryText(result);
     await refreshBudget();
   } catch (err) {
     const tradeErr = err as TradeError;
@@ -241,7 +239,7 @@ async function refreshBudget() {
     budgetText = budget.summary;
     budgetClose = budget.close_to_timeout;
   } catch {
-    budgetText = "Search budget could not be read.";
+    budgetText = "Budget unread";
     budgetClose = false;
   }
   const budgetEl = document.querySelector<HTMLElement>(".budget");
@@ -251,34 +249,13 @@ async function refreshBudget() {
   }
 }
 
-async function parsePaste() {
-  try {
-    const parsed = await invoke<ItemView>("parse_item_text", { text: pasteText });
-    showItem(parsed);
-  } catch (err) {
-    item = null;
-    results = null;
-    setStatus(String(err));
-  }
-}
-
-async function readClipboard() {
-  try {
-    const parsed = await invoke<ItemView>("read_clipboard_item");
-    showItem(parsed);
-  } catch (err) {
-    item = null;
-    results = null;
-    setStatus(String(err));
-  }
-}
-
 function render() {
   const searchDisabled = !item || searching || waitSeconds > 0;
   app.innerHTML = `
     <header>
       <div class="title-row">
         <h1>Bards Div Master</h1>
+        <span class="budget ${budgetClose ? "close" : ""}" title="Search and fetch budget">${escapeHtml(budgetText)}</span>
         <label class="league">
           League
           <select id="league">
@@ -295,15 +272,6 @@ function render() {
     </header>
 
     <section class="status ${waitSeconds > 0 ? "wait" : ""}">${escapeHtml(statusText)}</section>
-    <section class="budget ${budgetClose ? "close" : ""}">${escapeHtml(budgetText)}</section>
-
-    <section class="paste">
-      <textarea id="paste" placeholder="If copy fails, paste English item text here.">${escapeHtml(pasteText)}</textarea>
-      <div class="row">
-        <button id="parse-paste" type="button">Show pasted item</button>
-        <button id="read-clip" type="button">Read clipboard once</button>
-      </div>
-    </section>
 
     ${
       item
@@ -375,8 +343,7 @@ function render() {
             ${
               results.listings.length === 0
                 ? `<p class="muted">No listings returned.</p>`
-                : `<p class="muted">${escapeHtml(listingRangeText(results))}</p>
-                  <table>
+                : `<table>
                     <thead><tr><th>Price</th><th>Currency</th><th>Seller</th><th>Matched stats</th><th></th><th></th></tr></thead>
                     <tbody>
                       ${pageListings(results)
@@ -421,17 +388,6 @@ function render() {
   document.querySelector<HTMLSelectElement>("#league")?.addEventListener("change", (event) => {
     league = (event.target as HTMLSelectElement).value;
   });
-  const paste = document.querySelector<HTMLTextAreaElement>("#paste");
-  paste?.addEventListener("input", () => {
-    pasteText = paste.value;
-  });
-  document.querySelector("#parse-paste")?.addEventListener("click", () => {
-    pasteText = paste?.value ?? "";
-    void parsePaste();
-  });
-  document.querySelector("#read-clip")?.addEventListener("click", () => {
-    void readClipboard();
-  });
   document.querySelector("#search")?.addEventListener("click", () => {
     void runSearch();
   });
@@ -439,7 +395,7 @@ function render() {
     if (listingPage > 0) {
       listingPage -= 1;
       openListing = null;
-      if (results) statusText = `${results.match_note} ${listingRangeText(results)}.`;
+      if (results) statusText = searchSummaryText(results);
       render();
     }
   });
@@ -523,16 +479,20 @@ function canShowNext(result: SearchResult): boolean {
   return nextStart < result.listings.length || result.can_load_more;
 }
 
-function listingRangeText(result: SearchResult): string {
-  if (result.listings.length === 0) return "No listings returned";
-  const start = listingPage * LISTING_PAGE_SIZE + 1;
-  const end = Math.min(result.listings.length, (listingPage + 1) * LISTING_PAGE_SIZE);
+function moreMatchesNote(result: SearchResult): string {
   const loaded = result.listings.length;
   const available = result.available_ids || loaded;
-  const more = result.inexact || result.total > available
-    ? ` This search returned ${available} listing IDs. More matches need a new search or the trade site.`
-    : "";
-  return `Showing listings ${start}-${end} of ${loaded} loaded from ${available} in this search.${more}`;
+  if (result.listings.length === 0) return "";
+  if (result.inexact || result.total > available) {
+    return "More matches may need another search or the trade site.";
+  }
+  return "";
+}
+
+function searchSummaryText(result: SearchResult): string {
+  const cacheNote = result.cached ? " Cached." : "";
+  const more = moreMatchesNote(result);
+  return more ? `${result.match_note} ${more}${cacheNote}` : `${result.match_note}${cacheNote}`;
 }
 
 async function showNextListings() {
@@ -541,7 +501,7 @@ async function showNextListings() {
   if (nextStart < results.listings.length) {
     listingPage += 1;
     openListing = null;
-    statusText = `${results.match_note} ${listingRangeText(results)}.`;
+    statusText = searchSummaryText(results);
     render();
     return;
   }
@@ -554,7 +514,7 @@ async function showNextListings() {
     results = result;
     listingPage += 1;
     openListing = null;
-    statusText = `${result.match_note} ${listingRangeText(result)}. Load more used a listing fetch, not a new search.`;
+    statusText = searchSummaryText(result);
     await refreshBudget();
   } catch (err) {
     const tradeErr = err as TradeError;

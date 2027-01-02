@@ -14,8 +14,8 @@ This tool is **not affiliated with Grinding Gear Games**. It uses the trade webs
 - An eyeball button on each listing lines up every matched stat, including mods you did not tick. Ticked mods only set the search. Each matched roll is Close, Stronger, Weaker, Much stronger, or Much weaker from the relative gap. A lower roll is treated as better when that is the better outcome, such as reduced maximum Life. The compare table tints each of those rows with a faint matching background and keeps the match text.
 - Trade listings include mod tiers when the fetch payload has them. T1 is best. A copied item shows tiers only when the game text includes them.
 - The window grows and shrinks with the item, results, and comparison panel.
-- If only one listing matches, the overlay says how many listings matched and whether the filters were tight. One asking price is not treated as a typical value.
-- Obeys `X-Rate-Limit-*` headers and `Retry-After`. Shows remaining search budget and fetch budget, and when a timeout is close. Loading the next listings spends fetch budget, not search budget. Does not retry 429 responses. Reuses an identical search for two minutes.
+- After a search, the overlay shows a short match count. If more matches may exist beyond the returned IDs, it says another search or the trade site may be needed. If only one listing matches, it notes that one ask is not a typical price.
+- Obeys `X-Rate-Limit-*` headers and `Retry-After`. The header shows a compact remaining search and fetch budget, and when a timeout is close. Loading the next listings spends fetch budget, not search budget. Does not retry 429 responses. Reuses an identical search for two minutes.
 - The window is translucent so it is less distracting over the game.
 - Default league: **Conquerors of Wraeclast**. The league list is hardcoded because the new leagues endpoint requires login.
 
@@ -44,7 +44,7 @@ Build a Windows installer / executable:
 npm run tauri build
 ```
 
-The overlay reads the clipboard once per hotkey. Restart the overlay after pulling this change so Alt+E is registered. You can also paste item text or use **Read clipboard once** if a copy fails.
+The overlay reads the clipboard once per hotkey. Restart the overlay after pulling this change so Alt+E is registered. Alt+E is the capture path.
 
 ## Tests
 
