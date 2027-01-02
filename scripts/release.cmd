@@ -7,9 +7,10 @@ set "RELEASE_EXE=src-tauri\target\release\poe2-div-master.exe"
 set "RELEASE_ASSET=Bards-Div-Master.exe"
 
 if /I "%ACTION%"=="check" goto :check
+if /I "%ACTION%"=="stamp" goto :stamp
 if /I "%ACTION%"=="publish" goto :publish
 
-echo Usage: scripts\release.cmd check^|publish VERSION
+echo Usage: scripts\release.cmd check^|stamp^|publish VERSION
 exit /b 1
 
 :check
@@ -19,6 +20,13 @@ if "%VERSION%"=="" goto :missing_version
 call gh release view "v%VERSION%" >nul 2>&1
 if not errorlevel 1 goto :already_exists
 exit /b 0
+
+:stamp
+if not defined VERSION goto :missing_version
+if "%VERSION%"=="" goto :missing_version
+
+call node "%~dp0stamp-version.js" "%VERSION%"
+exit /b %ERRORLEVEL%
 
 :publish
 if not defined VERSION goto :missing_version
