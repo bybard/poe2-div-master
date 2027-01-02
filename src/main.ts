@@ -309,6 +309,7 @@ function render() {
               ${item.corrupted ? " · Corrupted" : ""}
               ${item.unidentified ? " · Unidentified" : ""}
             </div>
+            ${itemTotalsHtml(item.totals)}
             <label class="check">
               <input id="buyout" type="checkbox" ${instantBuyout ? "checked" : ""} />
               Instant Buyout only
@@ -560,6 +561,18 @@ async function showNextListings() {
     loadingMore = false;
     render();
   }
+}
+
+function itemTotalsHtml(totals: ItemTotal[] | undefined): string {
+  if (!totals || totals.length === 0) return "";
+  return `<div class="item-totals">${totals
+    .map(
+      (total) => `<div class="item-total">
+        <span class="item-total-label">${escapeHtml(total.label)}</span>
+        <span class="item-total-value">${escapeHtml(total.display)}</span>
+      </div>`,
+    )
+    .join("")}</div>`;
 }
 
 function compareHtml(listing: ListingView): string {
