@@ -1,6 +1,6 @@
 [package]
 name = "poe2-div-master"
-version = "0.1.0"
+version = "1.0.0"
 description = "Personal Path of Exile 2 price-check overlay"
 authors = ["Bradly Valadez"]
 edition = "2021"
