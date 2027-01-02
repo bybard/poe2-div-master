@@ -14,7 +14,7 @@ This tool is **not affiliated with Grinding Gear Games**. It uses the trade webs
 - An eyeball button on each listing lines up every matched stat, including mods you did not tick. The same table also shows the main totals that item actually has, such as armour, evasion, energy shield, ward, block, spirit, and weapon damage. Copied totals come from the item text. Listing defence totals use the fetch `extended` values when present, because those match the in-game numbers; other listing totals come from item `properties`. A total is shown only when that side has it. When both sides have the number, the row uses the same relative comparison coloring as the mods. Ticked mods only set the search. Each matched roll is Close, Stronger, Weaker, Much stronger, or Much weaker from the relative gap. A lower roll is treated as better when that is the better outcome, such as reduced maximum Life. The compare table tints each of those rows with a faint matching background and keeps the match text.
 - Trade listings include mod tiers when the fetch payload has them. T1 is best. A copied item shows tiers only when the game text includes them.
 - The window grows and shrinks with the visible content, including on first open.
-- On launch, the overlay reads the latest GitHub release for `bybard/poe2-div-master`. If that release is newer than the running app, it shows a short notice with a download link and a Dismiss control. Dismiss hides the notice until the next launch. The next launch shows it again if a newer release is still available. A failed check or a current app shows nothing extra.
+- On launch, the overlay reads the latest GitHub release for `bybard/poe2-div-master`. If the API request fails, it falls back to the public releases page. If that release is newer than the running app, it shows a short notice with a download link and a Dismiss control. Dismiss hides the notice until the next launch. The next launch shows it again if a newer release is still available. A failed check or a current app shows nothing extra.
 - After a search, the overlay shows a short match count. If more matches may exist beyond the returned IDs, it says another search or the trade site may be needed. If only one listing matches, it notes that one ask is not a typical price.
 - Obeys `X-Rate-Limit-*` headers and `Retry-After`. The header shows a compact remaining search and fetch budget, and when a timeout is close. Loading the next listings spends fetch budget, not search budget. Does not retry 429 responses. Reuses an identical search for two minutes.
 - The window is translucent so it is less distracting over the game.
@@ -85,7 +85,7 @@ make release VERSION=0.1.1
 
 The overlay reads the clipboard once per hotkey. Restart the overlay after pulling this change so Alt+E is registered. Alt+E is the capture path.
 
-On launch, the overlay checks the latest GitHub release. A newer release shows a short download notice with Dismiss. Dismiss hides the notice for this launch only. If the check fails or this build is current, the overlay shows nothing extra.
+On launch, the overlay checks the latest GitHub release. If the API request fails, it falls back to the public releases page. A newer release shows a short download notice with Dismiss. Dismiss hides the notice for this launch only. If the check fails or this build is current, the overlay shows nothing extra.
 
 ## Tests
 
