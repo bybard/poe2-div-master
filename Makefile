@@ -5,22 +5,22 @@
 #
 # Do not use npm run tauri dev for this debug overlay.
 # make build compiles a release exe and does not publish.
-# make release VERSION=0.1.1 builds, copies Bards-Div-Master.exe, and creates GitHub release v0.1.1.
+# make release VERSION=0.1.1 writes VERSION into src-tauri/Cargo.toml and
+# src-tauri/tauri.conf.json, builds, copies Bards-Div-Master.exe, and creates
+# GitHub release v0.1.1. Those version file edits stay uncommitted.
+# GNU Make 3.81 on Windows runs recipes with cmd.exe, so release uses scripts/release.cmd.
 
 .PHONY: help dev run build release
 
 .DEFAULT_GOAL := help
-
-RELEASE_EXE := src-tauri/target/release/poe2-div-master.exe
-RELEASE_ASSET := Bards-Div-Master.exe
 
 help:
 	@echo make help                      Show this list of commands
 	@echo make dev                       Start the Vite dev server. Leave it running in window 1.
 	@echo make run                       Build the debug exe and start the overlay. Use window 2 after make dev.
 	@echo make build                     Build the release exe with npm run tauri build. Does not publish.
-	@echo make release VERSION=0.1.1     Build, copy Bards-Div-Master.exe, and create GitHub release v0.1.1.
-	@echo                                Refuses if VERSION is missing or that release already exists.
+	@echo make release VERSION=0.1.1     Write VERSION into the app files, build, copy Bards-Div-Master.exe, and create GitHub release v0.1.1.
+	@echo                                Refuses if VERSION is missing or that release already exists. Leaves the version file edits uncommitted.
 
 dev:
 	npm run dev
@@ -33,11 +33,7 @@ build:
 	npm run tauri build
 
 release:
-	$(if $(strip $(VERSION)),,$(error VERSION is required. Example: make release VERSION=0.1.1))
-	@if gh release view "v$(VERSION)" >/dev/null 2>&1; then \
-		echo "Release v$(VERSION) already exists. Refusing to replace it."; \
-		exit 1; \
-	fi
+	call scripts\release.cmd check "$(VERSION)"
+	call scripts\release.cmd stamp "$(VERSION)"
 	$(MAKE) build
-	cp "$(RELEASE_EXE)" "$(RELEASE_ASSET)"
-	gh release create "v$(VERSION)" "$(RELEASE_ASSET)" --title "Bards Div Master $(VERSION)" --notes "Windows release of Bards Div Master. Run $(RELEASE_ASSET). Node and Rust are not required. Microsoft Edge WebView2 is required; current Windows 10 and Windows 11 usually already have it."
+	call scripts\release.cmd publish "$(VERSION)"

@@ -77,7 +77,7 @@ make build
 
 That runs `npm run tauri build` and writes `src-tauri\target\release\poe2-div-master.exe`.
 
-Publish a GitHub release from the Windows checkout. Needs `gh` logged in. This builds, copies the exe to `Bards-Div-Master.exe`, and creates release `v0.1.1`. It refuses if `VERSION` is missing or that release already exists. It does not commit the exe and does not replace an existing release.
+Publish a GitHub release from the Windows checkout. Needs `gh` logged in. This writes `VERSION` into `src-tauri\Cargo.toml` and `src-tauri\tauri.conf.json`, builds, copies the exe to `Bards-Div-Master.exe`, and creates release `v0.1.1`. The published exe reports that same version. It refuses if `VERSION` is missing or that release already exists. It does not commit the exe or the version file edits, and it does not replace an existing release. The version file changes stay in the working tree.
 
 ```powershell
 make release VERSION=0.1.1
